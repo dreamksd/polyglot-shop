@@ -9,7 +9,9 @@ project=polyglot-shop-dev
 shop=http://127.0.0.1:8081
 fake=observability-test-discord empty=observability-test-grafana
 test_db=observability-test-postgres test_alloy=observability-test-alloy test_net=observability-test-net
-recreated=observability-test-recreated crash5=observability-test-crash5 crash30=observability-test-crash30
+# 이전 실행의 무음 설정, 알림, 지표와 섞이지 않도록 실행마다 다른 이름을 쓴다.
+run=$(date +%s)
+recreated=observability-test-recreated-$run crash5=observability-test-crash5-$run crash30=observability-test-crash30-$run
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)/\1/p' deploy/compose.yaml)
 tmp=$(mktemp -d)
 
@@ -41,12 +43,12 @@ cleanup() {
 silence_tests() {
   [[ -n ${crashing:-} ]] || return 0
   python3 -c '
-import datetime, json
+import datetime, json, sys
 now = datetime.datetime.now(datetime.timezone.utc)
 print(json.dumps({
-    "matchers": [{"name": "service", "value": "observability-test-.*", "isRegex": True, "isEqual": True}],
+    "matchers": [{"name": "service", "value": "observability-test-.*-" + sys.argv[1], "isRegex": True, "isEqual": True}],
     "startsAt": now.isoformat(), "endsAt": (now + datetime.timedelta(minutes=30)).isoformat(),
-    "createdBy": "observability/test.sh", "comment": "시험용 컨테이너"}))' >"$tmp/silence"
+    "createdBy": "observability/test.sh", "comment": "시험용 컨테이너"}))' "$run" >"$tmp/silence"
   api /api/alertmanager/grafana/api/v2/silences -H 'Content-Type: application/json' \
     --data-binary "@$tmp/silence" >/dev/null
 }
@@ -151,8 +153,8 @@ wait_for 40 "trace_id로 두 서비스의 로그를 찾지 못함" logs_ready
 ok "같은 trace_id로 두 서비스의 로그 조회, 라벨은 service와 level뿐"
 
 echo "== 장애 알림 (2분 지속 기준을 기다리는 동안 다른 항목도 확인)"
+stopped=$SECONDS stopped_at=$(date +%s)
 compose stop productcatalog >/dev/null 2>&1
-stopped=$SECONDS
 
 # run_test_container <이름> <셸 명령>: 이 프로젝트의 서비스처럼 보이는 컨테이너를 새로 만든다.
 run_test_container() {
@@ -250,9 +252,10 @@ values = {r["metric"]["service"]: float(r["value"][1]) for r in json.load(sys.st
 assert values[sys.argv[1]] == 0, values' "$recreated" || fail "새로 만든 컨테이너를 재시작으로 셈"
 ok "같은 서비스를 네 번 새로 만들어도 재시작 0번"
 
-# received <firing|resolved> <알림 이름: 서비스>: 가짜 서버가 받은 알림을 출력한다.
+# received <firing|resolved> <알림 이름: 서비스> [시각]: 가짜 서버가 그 시각(기본: 장애를 낸 때) 뒤에 받은 알림을 출력한다.
+# 직전 실행의 알림이 늦게 올 수 있으므로 시각을 확인한다.
 received() {
-  docker logs "$fake" 2>/dev/null | python3 -c '
+  docker logs --since "${3:-$stopped_at}" "$fake" 2>/dev/null | python3 -c '
 import json, sys
 mark = {"firing": "[장애]", "resolved": "[해소]"}[sys.argv[1]]
 for line in sys.stdin.readlines():
@@ -279,10 +282,10 @@ elapsed=$((SECONDS - stopped))
 received firing "$down" | sed 's/^/  | /'
 ok "productcatalog를 멈추고 ${elapsed}초 뒤 중단 알림 도착"
 
+restarted=$SECONDS restarted_at=$(date +%s)
 compose start productcatalog >/dev/null 2>&1
-restarted=$SECONDS
-wait_for 180 "해소 알림이 오지 않음" received resolved "$down"
-received resolved "$down" | sed 's/^/  | /'
+wait_for 180 "해소 알림이 오지 않음" received resolved "$down" "$restarted_at"
+received resolved "$down" "$restarted_at" | sed 's/^/  | /'
 ok "다시 켜고 $((SECONDS - restarted))초 뒤 해소 알림 도착"
 
 # 새로 만든 지 1분 넘게 지나 규칙이 여러 번 판단한 뒤에도 알림이 없어야 한다.
