@@ -1,0 +1,6 @@
+.env
+dashboard/state.json
+dashboard/*.lock
+dashboard/*.tmp
+__pycache__/
+**/internal/genproto/

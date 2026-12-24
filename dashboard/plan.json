@@ -1,0 +1,39 @@
+{
+  "title": "polyglot-shop 에이전트 진행 현황",
+  "phases": ["설계·계약", "배포·모니터링 기반", "회원", "구매", "마무리·검증"],
+  "agents": [
+    {"id":"team-lead","name":"개발팀장","color":"#8b5cf6"},
+    {"id":"frontend","name":"프론트엔드 (Go)","color":"#06b6d4"},
+    {"id":"user","name":"회원 (Node.js)","color":"#22a559"},
+    {"id":"productcatalog","name":"상품 (Go)","color":"#3b82f6"},
+    {"id":"cart","name":"장바구니 (C#)","color":"#a855f7"},
+    {"id":"order","name":"주문 (Java)","color":"#ef4444"},
+    {"id":"recommendation","name":"추천 (Python)","color":"#eab308"},
+    {"id":"loadgenerator","name":"가상 트래픽 (Python)","color":"#64748b"},
+    {"id":"devops","name":"배포·DB","color":"#f97316"},
+    {"id":"observability","name":"모니터링","color":"#ec4899"},
+    {"id":"qa","name":"QA","color":"#14b8a6"}
+  ],
+  "tasks": [
+    {"id":"T0","title":"설계 문서 작성·승인","agent":"team-lead","phase":0,"deps":[]},
+    {"id":"T1","title":"세부 구현 계획·gRPC 계약","agent":"team-lead","phase":0,"deps":["T0"]},
+    {"id":"T2","title":"상품 서비스 구현","agent":"productcatalog","phase":1,"deps":["T1"]},
+    {"id":"T3","title":"상품 목록·상세 화면","agent":"frontend","phase":1,"deps":["T1"]},
+    {"id":"T4","title":"Compose·DB·Caddy 구성","agent":"devops","phase":1,"deps":["T1"]},
+    {"id":"T5","title":"CI·자동 배포·복구","agent":"devops","phase":1,"deps":["T2","T3","T4"]},
+    {"id":"T6","title":"모니터링·Discord 알림","agent":"observability","phase":1,"deps":["T4"]},
+    {"id":"T7","title":"배포·복구·추적 검증","agent":"qa","phase":1,"deps":["T5","T6"]},
+    {"id":"T8","title":"회원·세션 서비스 구현","agent":"user","phase":2,"deps":["T7"]},
+    {"id":"T9","title":"가입·로그인 화면","agent":"frontend","phase":2,"deps":["T8"]},
+    {"id":"T10","title":"장바구니 서비스 구현","agent":"cart","phase":3,"deps":["T7"]},
+    {"id":"T11","title":"주문 서비스 구현","agent":"order","phase":3,"deps":["T10"]},
+    {"id":"T12","title":"장바구니·주문 화면","agent":"frontend","phase":3,"deps":["T9","T11"]},
+    {"id":"T13","title":"구매 흐름 E2E 테스트","agent":"qa","phase":3,"deps":["T12"]},
+    {"id":"T14","title":"추천 서비스 구현","agent":"recommendation","phase":4,"deps":["T7"]},
+    {"id":"T15","title":"추천 영역 화면","agent":"frontend","phase":4,"deps":["T12","T14"]},
+    {"id":"T16","title":"가상 트래픽 구현","agent":"loadgenerator","phase":4,"deps":["T12"]},
+    {"id":"T17","title":"DB 백업·복원 스크립트","agent":"devops","phase":4,"deps":["T11"]},
+    {"id":"T18","title":"대시보드·알림 기준 조정","agent":"observability","phase":4,"deps":["T16"]},
+    {"id":"T19","title":"부하·장애·복원 최종 시험","agent":"qa","phase":4,"deps":["T13","T15","T17","T18"]}
+  ]
+}

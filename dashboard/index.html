@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>에이전트 진행 현황</title>
+<style>
+:root{color-scheme:light;--todo:#94a3b8;--doing:#3b82f6;--review:#a855f7;--blocked:#ef4444;--done:#22c55e;
+--ink:#0f172a;--sub:#64748b;--line:#e2e8f0}
+*{box-sizing:border-box}
+body{margin:0;background:#f8fafc;color:var(--ink);font:14px/1.45 system-ui,"Noto Sans KR","Malgun Gothic",sans-serif}
+main{max-width:1280px;margin:auto;padding:20px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:28px 0 10px}
+.sub{color:var(--sub);font-size:12px}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+header{flex-wrap:wrap}
+.total{display:flex;align-items:center;gap:12px}.total .bar{width:150px}.total b{font-size:26px}
+.bar{height:6px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--c)}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.grid{display:grid;gap:12px}
+#counts{grid-template-columns:repeat(5,1fr);margin-top:16px}
+#counts .card{border-left:3px solid var(--c)}#counts b{font-size:19px}
+#phases{grid-template-columns:repeat(5,1fr)}
+#phases .card{border-top:3px solid var(--c)}#phases .bar{margin-top:8px}
+#phases .now{box-shadow:0 0 0 2px #bfdbfe}
+#agents{grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+#agents .card{border-top:3px solid var(--a);min-height:130px}#agents .bar{margin:6px 0 10px}
+.s-todo{--c:var(--todo)}.s-doing{--c:var(--doing)}.s-review{--c:var(--review)}.s-blocked{--c:var(--blocked)}.s-done{--c:var(--done)}
+.tag{color:color-mix(in srgb,var(--c) 75%,#000);background:color-mix(in srgb,var(--c) 15%,#fff);border-radius:10px;padding:1px 8px;font-size:12px;white-space:nowrap}
+.legend span{margin-right:12px}.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--c);margin-right:5px}
+#flowbox{overflow-x:auto;padding:0}#flow{position:relative}
+#flow svg{position:absolute;inset:0;pointer-events:none}
+.step{position:absolute;top:12px;width:180px;text-align:center;font-size:11px;letter-spacing:1px;color:var(--sub)}
+.node{position:absolute;width:180px;height:76px;text-align:left;font:inherit;cursor:pointer;padding:6px 10px;border-radius:8px;
+border:1.5px solid var(--c);border-left:4px solid var(--a);background:color-mix(in srgb,var(--c) 8%,#fff);color:inherit}
+.node.s-todo{background:#fff}.node.s-blocked{border-style:dashed;border-left-style:solid}
+.node .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.node .bar{width:56px;height:5px}
+table{border-collapse:collapse;width:100%;min-width:850px}
+th,td{text-align:left;padding:9px 12px;border-top:1px solid var(--line)}th{border:0;color:var(--sub);font-size:12px}
+td .bar{width:90px;display:inline-block;margin-right:8px;vertical-align:middle}
+tr.hit{background:#fef9c3}
+select{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;margin:0 6px 10px 0}
+#events div{padding:5px 0;border-top:1px solid var(--line)}#events div:first-child{border:0}#events{max-height:280px;overflow:auto}
+#err{display:none;background:#fee2e2;color:#991b1b;padding:8px 12px;border-radius:6px;margin-bottom:12px}
+details{font-size:12px;color:var(--sub);margin-top:6px;overflow-wrap:anywhere}
+@media(max-width:760px){#counts,#phases{grid-template-columns:repeat(2,1fr)}}
+</style></head><body><main>
+<div id="err" role="alert"></div>
+<header><div><h1 id="title"></h1><div class="sub" id="meta"></div></div>
+<div class="total">전체 진행률 <div class="bar s-doing"><i id="tbar"></i></div><b id="tpct"></b></div></header>
+<div class="grid" id="counts"></div>
+<h2>개발 순서도 — 단계 흐름</h2><div class="grid" id="phases"></div>
+<h2>개발 순서도 — 작업 흐름</h2>
+<p class="sub legend" id="legend"></p>
+<div class="card" id="flowbox"><div id="flow"></div></div>
+<h2>에이전트별 현황</h2><div class="grid" id="agents"></div>
+<h2>작업 보드</h2>
+<select id="fa" aria-label="에이전트 필터"></select><select id="fs" aria-label="상태 필터"></select>
+<div class="card" style="overflow-x:auto;padding:0"><table><thead><tr><th>ID<th>작업<th>담당<th>상태<th>진행률<th>선행<th>메모<th>갱신</tr></thead><tbody id="rows"></tbody></table></div>
+<h2>최근 활동</h2><div class="card" id="events"></div>
+</main><script>
+const S={todo:'대기',doing:'진행 중',review:'리뷰 대기',blocked:'차단',done:'완료'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const pad=n=>String(n).padStart(2,'0');
+const time=s=>{if(!s)return'-';const d=new Date(s);return`${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
+const avg=a=>a.length?Math.round(a.reduce((n,t)=>n+t.progress,0)/a.length):0;
+const bar=p=>`<div class="bar"><i style="width:${+p}%"></i></div>`;
+const STALE=10*60*1000;
+let D,hit='';
+function phaseStatus(ts){
+  if(ts.some(t=>t.status=='blocked'))return'blocked';
+  if(ts.every(t=>t.status=='done'))return'done';
+  if(ts.some(t=>t.status=='doing'))return'doing';
+  if(ts.some(t=>t.status=='review'))return'review';
+  return ts.some(t=>t.status=='done')?'doing':'todo';
+}
+function flow(){
+  const by=Object.fromEntries(D.tasks.map(t=>[t.id,t])),color=Object.fromEntries(D.agents.map(a=>[a.id,a.color]));
+  const depth={},dep=id=>depth[id]??=(by[id].deps.length?1+Math.max(...by[id].deps.map(dep)):0);
+  const cols=[];D.tasks.forEach(t=>(cols[dep(t.id)]??=[]).push(t));
+  const pos={},W=180,H=76,GX=70,GY=20;
+  cols.forEach((c,x)=>{
+    const key=t=>t.deps.length?t.deps.reduce((n,d)=>n+pos[d].r,0)/t.deps.length:0;
+    c.sort((a,b)=>key(a)-key(b)).forEach((t,r)=>pos[t.id]={r,x:20+x*(W+GX),y:40+r*(H+GY)});
+  });
+  const w=cols.length*(W+GX)-GX+40,h=40+Math.max(...cols.map(c=>c.length))*(H+GY)+10;
+  let lines='',html=cols.map((_,i)=>`<div class="step" style="left:${20+i*(W+GX)}px">STEP ${i+1}</div>`).join('');
+  D.tasks.forEach(t=>{
+    const p=pos[t.id];
+    t.deps.forEach((d,i)=>{
+      const q=pos[d],ok=by[d].status=='done',x1=q.x+W,y1=q.y+H/2,x2=p.x-2,y2=p.y+H*(i+1)/(t.deps.length+1);
+      lines+=`<path d="M${x1} ${y1}C${x1+GX/2} ${y1} ${x2-GX/2} ${y2} ${x2} ${y2}" fill="none" stroke="${ok?'#22c55e':'#94a3b8'}" stroke-width="1.5" ${ok?'':'stroke-dasharray="4 4"'} marker-end="url(#${ok?'g':'n'})"/>`;
+    });
+    html+=`<button class="node s-${t.status}" data-id="${t.id}" title="${esc(t.title)}" style="left:${p.x}px;top:${p.y}px;--a:${color[t.agent]}">
+<div class="row"><b>${t.id}</b><span class="tag">${S[t.status]}</span></div><div class="t">${esc(t.title)}</div>
+<div class="row sub"><span>${esc(t.agent)}</span>${bar(t.progress)}</div></button>`;
+  });
+  const mark=(id,c)=>`<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${c}"/></marker>`;
+  $('flow').style.cssText=`width:${w}px;height:${h}px`;
+  $('flow').innerHTML=`<svg width="${w}" height="${h}"><defs>${mark('g','#22c55e')}${mark('n','#94a3b8')}</defs>${lines}</svg>`+html;
+}
+function rows(){
+  const color=Object.fromEntries(D.agents.map(a=>[a.id,a.color]));
+  $('rows').innerHTML=D.tasks.filter(t=>(!$('fa').value||t.agent==$('fa').value)&&(!$('fs').value||t.status==$('fs').value))
+  .map(t=>`<tr id="r-${t.id}" class="s-${t.status} ${hit==t.id?'hit':''}"><td><b>${t.id}</b><td>${esc(t.title)}<td><span style="color:${color[t.agent]}">●</span> ${esc(t.agent)}<td><span class="tag">${S[t.status]}</span><td>${bar(t.progress)}${t.progress}%<td>${t.deps.join(', ')||'-'}<td>${esc(t.note)}<td class="sub">${time(t.updated)}</tr>`).join('')
+  ||'<tr><td colspan="8">조건에 맞는 작업이 없습니다.</tr>';
+}
+function agentCard(a){
+  const ts=D.tasks.filter(t=>t.agent==a.id),cur=ts.filter(t=>['doing','review','blocked'].includes(t.status));
+  const stale=a.active&&Date.now()-new Date(a.last)>STALE;
+  const run=stale?'<span style="color:#b45309">● 응답 확인 필요</span>':a.active?'<span style="color:#15803d">● 실행 중</span>':'<span class="sub">○ 대기</span>';
+  return`<div class="card" style="--a:${a.color};--c:${a.color}"><div class="row"><span><b>${esc(a.name)}</b> <span class="sub">${esc(a.id)}</span></span>${run}</div>
+<div class="row" style="margin-top:8px"><span>작업 ${ts.filter(t=>t.status=='done').length}/${ts.length} 완료</span><b>${avg(ts)}%</b></div>${bar(avg(ts))}
+${cur.map(t=>`<div class="s-${t.status}"><span class="tag">${S[t.status]}</span> ${t.id} ${esc(t.title)}</div>`).join('')||'<div class="sub">진행 중인 작업 없음</div>'}
+${a.files.length?`<details data-a="${a.id}"><summary>최근 수정 파일 ${a.files.length}개</summary>${a.files.map(esc).join('<br>')}</details>`:''}
+<div class="sub" style="margin-top:10px">실행 ${a.runs}회 · 마지막 활동 ${time(a.last)}</div></div>`;
+}
+function render(){
+  const T=D.tasks,total=avg(T);
+  document.title=$('title').textContent=D.title;
+  $('meta').textContent=`생성 ${time(D.generated)} · 10초마다 자동 새로고침 · 이벤트 ${D.events.length}건`;
+  $('tbar').style.width=total+'%';$('tpct').textContent=total+'%';
+  $('counts').innerHTML=Object.entries(S).map(([k,v])=>`<div class="card row s-${k}"><span>${v}</span><b>${T.filter(t=>t.status==k).length}</b></div>`).join('');
+  $('phases').innerHTML=D.phases.map((n,i)=>{const ts=T.filter(t=>t.phase==i),s=phaseStatus(ts);
+    return`<div class="card s-${s} ${s=='doing'?'now':''}"><div class="sub">PHASE ${i}</div><b>${esc(n)}</b><div class="row sub"><span>${S[s]}</span><span>${ts.filter(t=>t.status=='done').length}/${ts.length} · ${avg(ts)}%</span></div>${bar(avg(ts))}</div>`}).join('');
+  const open=new Set([...document.querySelectorAll('#agents details[open]')].map(e=>e.dataset.a));
+  $('agents').innerHTML=D.agents.map(agentCard).join('');
+  document.querySelectorAll('#agents details').forEach(e=>e.open=open.has(e.dataset.a));
+  if(!$('fa').options.length){
+    $('fa').innerHTML='<option value="">모든 에이전트</option>'+D.agents.map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('');
+    $('fs').innerHTML='<option value="">모든 상태</option>'+Object.entries(S).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+  }
+  flow();rows();
+  $('events').innerHTML=D.events.slice(0,50).map(e=>`<div><span class="sub">${time(e.at)}</span> <b>${esc(e.agent)}</b> ${esc(e.text)}</div>`).join('')||'아직 활동이 없습니다.';
+}
+async function load(){
+  try{
+    const r=await fetch('/api/state');if(!r.ok)throw Error(await r.text());
+    D=await r.json();render();$('err').style.display='none';
+  }catch(e){$('err').textContent='최신 상태를 불러오지 못했습니다. 대시보드 서버를 확인하세요. ('+e.message+')';$('err').style.display='block'}
+}
+$('legend').innerHTML=Object.entries(S).map(([k,v])=>`<span class="s-${k}"><i></i>${v}</span>`).join('')+'화살표: 선행 → 후행 (초록 실선 = 선행 완료) · 작업을 누르면 아래 보드에서 강조';
+$('flow').onclick=e=>{const n=e.target.closest('.node');if(!n)return;hit=n.dataset.id;$('fa').value=$('fs').value='';rows();$('r-'+hit).scrollIntoView({behavior:'smooth',block:'center'})};
+$('fa').onchange=$('fs').onchange=rows;
+load();setInterval(load,10000);
+</script></body></html>

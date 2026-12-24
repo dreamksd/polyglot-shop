@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package shop.catalog.v1;
+
+option java_multiple_files = true;
+option java_package = "shop.catalog.v1";
+option csharp_namespace = "Shop.Catalog.V1";
+
+service ProductCatalogService {
+  // 상품 목록. query가 있으면 상품명과 설명에서 찾는다. id 오름차순.
+  rpc ListProducts(ListProductsRequest) returns (ListProductsResponse);
+  // 없는 상품이면 NOT_FOUND.
+  rpc GetProduct(GetProductRequest) returns (Product);
+  // 여러 상품을 한 번에 조회한다. 없는 id는 결과에서 빠진다.
+  rpc BatchGetProducts(BatchGetProductsRequest) returns (BatchGetProductsResponse);
+}
+
+message Product {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  int64 price_krw = 4;  // 원 단위 정수
+  string image_path = 5;  // 예: /static/products/mug-white.svg
+  string category = 6;
+}
+
+message ListProductsRequest {
+  string query = 1;  // 최대 100자
+  int32 limit = 2;  // 0이면 20, 최대 100
+  int32 offset = 3;  // 0 이상
+}
+
+message ListProductsResponse {
+  repeated Product products = 1;
+  int32 total = 2;  // 조건에 맞는 전체 개수
+}
+
+message GetProductRequest {
+  string id = 1;
+}
+
+message BatchGetProductsRequest {
+  repeated string ids = 1;  // 최대 100개
+}
+
+message BatchGetProductsResponse {
+  repeated Product products = 1;
+}
