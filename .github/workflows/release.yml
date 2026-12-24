@@ -1,0 +1,128 @@
+# main에 반영되면 검사 → 바뀐 서비스 빌드 → 통합 테스트 → deploy 브랜치 갱신 순서로 진행한다.
+# 서버가 deploy 브랜치를 보고 가져가므로 GitHub에는 서버 접속 정보가 없다.
+name: 배포 준비
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 동시에 하나만 실행하고 진행 중인 실행은 취소하지 않는다.
+# 기다리던 실행이 더 새로운 커밋으로 대체되어도 변경 비교 기준이 RELEASE라서 빠지는 변경이 없다.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: 검사
+    uses: ./.github/workflows/pr.yml
+
+  plan:
+    name: 변경 확인
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
+      needed: ${{ steps.plan.outputs.needed }}
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: |
+          .github/scripts/plan-release.sh origin/deploy | tee -a "$GITHUB_OUTPUT"
+          echo "images=ghcr.io/${GITHUB_REPOSITORY,,}" >>"$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.service }} 빌드
+    needs: [checks, plan]
+    if: needs.plan.outputs.services != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.plan.outputs.services) }}
+    env:
+      IMAGE: ${{ needs.plan.outputs.images }}/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+      # 캐시도 GHCR에 두어 바뀌지 않은 단계는 다시 빌드하지 않는다.
+      - run: |
+          docker buildx create --use
+          docker buildx build --push -f "services/$SERVICE/Dockerfile" -t "$IMAGE:$GITHUB_SHA" \
+            --build-arg "GIT_SHA=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --cache-from "type=registry,ref=$IMAGE:buildcache" \
+            --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max,ignore-error=true" .
+        env:
+          SERVICE: ${{ matrix.service }}
+
+  integration:
+    name: 통합 테스트
+    needs: [checks, plan, build]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' && needs.plan.outputs.needed == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      release_env: ${{ steps.release.outputs.env }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+      - id: release
+        run: |
+          .github/scripts/release-env.sh "$IMAGES" "$GITHUB_SHA" origin/deploy "$SERVICES" | tee "$RUNNER_TEMP/release.env"
+          { echo 'env<<END_OF_ENV'; cat "$RUNNER_TEMP/release.env"; echo END_OF_ENV; } >>"$GITHUB_OUTPUT"
+        env:
+          IMAGES: ${{ needs.plan.outputs.images }}
+          SERVICES: ${{ needs.plan.outputs.services }}
+      - run: .github/scripts/integration.sh "$RUNNER_TEMP/release.env"
+      - name: 로그인 없이 받을 수 있는지 확인
+        run: |
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          while IFS='=' read -r _ image; do
+            docker manifest inspect "$image" >/dev/null 2>&1 ||
+              echo "::warning::${image%@*} 패키지가 비공개라 서버가 받을 수 없습니다. docs/operations.md의 'GHCR 패키지 공개'를 보세요."
+          done <"$RUNNER_TEMP/release.env"
+
+  publish:
+    name: deploy 브랜치 갱신
+    needs: integration
+    if: ${{ !cancelled() && needs.integration.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: |
+          printf '%s\n' "$RELEASE_ENV" >"$RUNNER_TEMP/release.env"
+          .github/scripts/update-deploy.sh origin "$GITHUB_SHA" "$RUNNER_TEMP/release.env"
+        env:
+          RELEASE_ENV: ${{ needs.integration.outputs.release_env }}

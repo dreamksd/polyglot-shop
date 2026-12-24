@@ -19,15 +19,10 @@ create_env() {
     echo "새 비밀번호로는 접속할 수 없으니 이전 .env를 되돌리거나, 데이터가 필요 없으면 볼륨을 직접 지우세요." >&2
     exit 1
   fi
-  local tmp line
+  local tmp
   tmp=$(mktemp .env.XXXXXX) # mktemp는 권한 600으로 만든다.
   trap 'rm -f "$tmp"' EXIT
-  while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^[A-Z_]+_PASSWORD=$ ]]; then
-      line+=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-    fi
-    printf '%s\n' "$line"
-  done <.env.example >"$tmp"
+  deploy/server/new-env.sh .env.example >"$tmp"
   mv "$tmp" .env
   trap - EXIT
   echo ".env를 만들었습니다."
@@ -38,6 +33,9 @@ case "${1:-}" in
     [[ -f .env ]] || create_env
     GIT_SHA=$(git rev-parse --verify -q HEAD 2>/dev/null || echo dev)
     export GIT_SHA
+    # 설정 파일이 바뀐 서비스만 다시 만들어지게 한다.
+    hashes=$(deploy/config-hash.sh .)
+    while IFS= read -r line; do export "${line?}"; done <<<"$hashes"
     # 메모리를 아끼려고 한 번에 하나씩 빌드한다.
     for service in productcatalog frontend; do compose build "$service"; done
     if ! compose up -d --no-build --remove-orphans --wait --wait-timeout 180; then
