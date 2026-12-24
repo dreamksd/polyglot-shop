@@ -9,6 +9,9 @@ project=polyglot-shop-dev
 shop=http://127.0.0.1:8081
 fake=observability-test-discord empty=observability-test-grafana
 test_db=observability-test-postgres test_alloy=observability-test-alloy test_net=observability-test-net
+# 이전 실행의 무음 설정, 알림, 지표와 섞이지 않도록 실행마다 다른 이름을 쓴다.
+run=$(date +%s)
+recreated=observability-test-recreated-$run crash5=observability-test-crash5-$run crash30=observability-test-crash30-$run
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)/\1/p' deploy/compose.yaml)
 tmp=$(mktemp -d)
 
@@ -28,12 +31,26 @@ cleanup() {
   status=$?
   trap - EXIT
   compose start productcatalog >/dev/null 2>&1 || true
+  # 일부러 낸 반복 재시작은 15분 동안 조회에 남는다. 되돌린 뒤 실제 Discord로 가지 않게 막는다.
+  silence_tests || status=1
   # .env의 웹훅 설정으로 되돌린다.
   (unset DISCORD_WEBHOOK_URL; start_grafana) || status=1
-  docker rm -f -v "$fake" "$empty" "$test_db" "$test_alloy" >/dev/null 2>&1 || true
+  docker rm -f -v "$fake" "$empty" "$test_db" "$test_alloy" "$recreated" "$crash5" "$crash30" >/dev/null 2>&1 || true
   docker network rm "$test_net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
   exit "$status"
+}
+silence_tests() {
+  [[ -n ${crashing:-} ]] || return 0
+  python3 -c '
+import datetime, json, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+print(json.dumps({
+    "matchers": [{"name": "service", "value": "observability-test-.*-" + sys.argv[1], "isRegex": True, "isEqual": True}],
+    "startsAt": now.isoformat(), "endsAt": (now + datetime.timedelta(minutes=30)).isoformat(),
+    "createdBy": "observability/test.sh", "comment": "시험용 컨테이너"}))' "$run" >"$tmp/silence"
+  api /api/alertmanager/grafana/api/v2/silences -H 'Content-Type: application/json' \
+    --data-binary "@$tmp/silence" >/dev/null
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -136,8 +153,19 @@ wait_for 40 "trace_id로 두 서비스의 로그를 찾지 못함" logs_ready
 ok "같은 trace_id로 두 서비스의 로그 조회, 라벨은 service와 level뿐"
 
 echo "== 장애 알림 (2분 지속 기준을 기다리는 동안 다른 항목도 확인)"
+stopped=$SECONDS stopped_at=$(date +%s)
 compose stop productcatalog >/dev/null 2>&1
-stopped=$SECONDS
+
+# run_test_container <이름> <셸 명령>: 이 프로젝트의 서비스처럼 보이는 컨테이너를 새로 만든다.
+run_test_container() {
+  docker rm -f "$1" >/dev/null 2>&1 || true
+  docker run -d --name "$1" --network none --memory 16m --restart unless-stopped \
+    --label "com.docker.compose.project=$project" --label "com.docker.compose.service=$1" \
+    "$caddy_image" sh -c "$2" >/dev/null
+}
+crashing=1
+run_test_container "$crash5" 'sleep 5; exit 1'
+run_test_container "$crash30" 'sleep 30; exit 1'
 
 wait_for 60 "웹훅이 비면 Grafana가 시작하지 못함" \
   docker exec "$empty" wget -q -O /dev/null http://127.0.0.1:3000/api/health
@@ -209,32 +237,59 @@ while IFS=$'\t' read -r -a panel; do
 done <"$tmp/queries"
 ok "알림 규칙 7개, 대시보드 4개의 모든 지표 조회"
 
-# received <firing|resolved>: 가짜 서버가 받은 productcatalog 중단 알림을 출력한다.
+# 배포와 복구처럼 같은 서비스를 네 번 새로 만든다. 매번 새 컨테이너가 지표에 보일 때까지 기다린다.
+for n in 1 2 3 4 5; do
+  run_test_container "$recreated" 'exec sleep 600'
+  wait_for 30 "새로 만든 컨테이너가 지표에 보이지 않음" \
+    prom_count "count by (container) (last_over_time(container_start_time_seconds{service=\"$recreated\"}[5m]))" "$n"
+done
+restart_query=$(python3 -c '
+import json, sys
+print(next(r for r in json.load(open(sys.argv[1])) if r["uid"] == "container-restart")["data"][0]["model"]["expr"])' "$tmp/rules")
+prom "$restart_query" | python3 -c '
+import json, sys
+values = {r["metric"]["service"]: float(r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]}
+assert values[sys.argv[1]] == 0, values' "$recreated" || fail "새로 만든 컨테이너를 재시작으로 셈"
+ok "같은 서비스를 네 번 새로 만들어도 재시작 0번"
+
+# received <firing|resolved> <알림 이름: 서비스> [시각]: 가짜 서버가 그 시각(기본: 장애를 낸 때) 뒤에 받은 알림을 출력한다.
+# 직전 실행의 알림이 늦게 올 수 있으므로 시각을 확인한다.
 received() {
-  docker logs "$fake" 2>/dev/null | python3 -c '
+  docker logs --since "${3:-$stopped_at}" "$fake" 2>/dev/null | python3 -c '
 import json, sys
 mark = {"firing": "[장애]", "resolved": "[해소]"}[sys.argv[1]]
-for line in sys.stdin:
+for line in sys.stdin.readlines():
     try:
         message = json.loads(json.loads(line)["body"])
         title, content = message["embeds"][0]["title"], message["content"]
     except (ValueError, KeyError, TypeError):
         continue
-    if mark in title and "서비스 중단: productcatalog" in title and "productcatalog" in content:
+    if mark in title and title.endswith(sys.argv[2]) and sys.argv[2].split(": ")[1] in content:
         print(title, content.strip(), sep="\n")
         sys.exit()
-sys.exit(1)' "$1"
+sys.exit(1)' "$1" "$2"
 }
-wait_for $((240 - (SECONDS - stopped))) "중단 알림이 오지 않음" received firing
+down="서비스 중단: productcatalog" restarting="컨테이너 반복 재시작"
+for name in "$crash5" "$crash30"; do
+  wait_for $((240 - (SECONDS - stopped))) "반복 재시작 알림이 오지 않음: $name" received firing "$restarting: $name"
+  received firing "$restarting: $name" | sed 's/^/  | /'
+done
+ok "5초, 30초마다 죽는 컨테이너의 반복 재시작 알림 도착"
+
+wait_for $((240 - (SECONDS - stopped))) "중단 알림이 오지 않음" received firing "$down"
 elapsed=$((SECONDS - stopped))
 ((elapsed >= 120)) || fail "2분이 되기 전에 알림이 옴: ${elapsed}초"
-received firing | sed 's/^/  | /'
+received firing "$down" | sed 's/^/  | /'
 ok "productcatalog를 멈추고 ${elapsed}초 뒤 중단 알림 도착"
 
+restarted=$SECONDS restarted_at=$(date +%s)
 compose start productcatalog >/dev/null 2>&1
-restarted=$SECONDS
-wait_for 180 "해소 알림이 오지 않음" received resolved
-received resolved | sed 's/^/  | /'
+wait_for 180 "해소 알림이 오지 않음" received resolved "$down" "$restarted_at"
+received resolved "$down" "$restarted_at" | sed 's/^/  | /'
 ok "다시 켜고 $((SECONDS - restarted))초 뒤 해소 알림 도착"
+
+# 새로 만든 지 1분 넘게 지나 규칙이 여러 번 판단한 뒤에도 알림이 없어야 한다.
+! received firing "$restarting: $recreated" >/dev/null || fail "새로 만든 컨테이너로 반복 재시작 알림이 옴"
+ok "새로 만든 컨테이너로는 반복 재시작 알림이 없음"
 
 echo "모든 확인 통과"
