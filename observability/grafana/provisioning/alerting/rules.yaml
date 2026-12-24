@@ -176,7 +176,8 @@ groups:
               refId: A
               instant: true
               expr: |-
-                max by (service) (changes(container_start_time_seconds[15m]))
+                # 컨테이너마다 따로 세므로 배포와 복구로 새로 만든 것은 빠진다.
+                max by (service) (changes(container_start_time_seconds{container!=""}[15m]))
           - refId: B
             datasourceUid: __expr__
             model:

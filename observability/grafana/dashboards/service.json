@@ -501,7 +501,7 @@
     {
       "type": "stat",
       "title": "시작 후 지난 시간",
-      "description": "",
+      "description": "지금 실행 중인 컨테이너가 마지막으로 시작한 뒤 지난 시간. 배포하거나 재시작하면 0부터 다시 센다.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

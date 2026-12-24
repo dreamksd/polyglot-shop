@@ -283,7 +283,14 @@ prometheus.relabel "containers" {
 		replacement  = "container"
 	}
 
-	// 다시 만든 컨테이너도 같은 이름으로 이어서 본다.
+	// 스스로 다시 시작한 것과 새로 만든 것을 구분하도록 시작 시각에만 컨테이너 ID를 남긴다.
+	rule {
+		source_labels = ["__name__", "container_id"]
+		regex         = "container_start_time_seconds;(.{12}).*"
+		target_label  = "container"
+	}
+
+	// 나머지 지표는 다시 만든 컨테이너도 같은 이름으로 이어서 본다.
 	rule {
 		action = "labeldrop"
 		regex  = "id|container_id|instance|image|name"
