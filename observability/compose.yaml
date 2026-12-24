@@ -1,0 +1,197 @@
+# 모니터링 구성. deploy/compose.yaml 뒤에 붙여 함께 실행한다. 경로는 저장소 루트 기준이다.
+# 서비스와 로그는 Alloy 하나로 모으고, 저장소(Prometheus, Loki, Tempo)는 내부 네트워크에만 둔다.
+
+x-common: &common
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 3
+  start_period: 60s
+  start_interval: 1s
+
+# Alloy가 멈춰도 서비스는 정상 동작하므로 depends_on을 두지 않는다.
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
+
+services:
+  frontend:
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: frontend
+
+  productcatalog:
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: productcatalog
+
+  # 도커 소켓은 이 컨테이너만 가진다. 컨테이너 목록, 상태, 로그, 네트워크 조회만 통과시킨다.
+  # 상태 조회에는 다른 컨테이너의 환경 변수도 들어 있으므로 Alloy만 접속하게 한다.
+  docker-socket-proxy:
+    <<: *common
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    user: "0:0" # 소켓 소유자. 호스트마다 다른 docker 그룹 번호를 몰라도 되고, 추가 권한은 모두 뺐다.
+    mem_limit: 32m
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=alloy
+      - -allowHEAD=/_ping
+      - -allowGET=/_ping
+      - -allowGET=/v1\.[0-9]+/(containers/json|networks|containers/[0-9a-f]{64}/(json|logs))
+      - -allowhealthcheck
+      - -watchdoginterval=60
+      - -stoponwatchdog
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/healthcheck"]
+
+  alloy:
+    <<: *common
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    user: "473:473"
+    mem_limit: 384m
+    # prometheus.enrich(컨테이너 이름 붙이기)가 public-preview 단계다.
+    command:
+      - run
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+      - --stability.level=public-preview
+      - /etc/alloy/config.alloy
+    environment:
+      GOMEMLIMIT: 320MiB
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME}
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:?.env에 MONITOR_DB_PASSWORD를 채우세요}
+    labels:
+      config-hash: ${ALLOY_CONFIG_HASH:-dev}
+    volumes:
+      - ./observability/alloy:/etc/alloy:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro # 컨테이너별 CPU, 메모리
+      - alloy-data:/var/lib/alloy/data
+    # edge는 Caddy 점검에만 쓴다.
+    networks: [app, edge, monitoring, docker-api]
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\r\n\r\n' >&3 && grep -q ' 200 ' <&3
+
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    mem_limit: 512m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-remote-write-receiver
+    environment:
+      GOMEMLIMIT: 440MiB
+    labels:
+      config-hash: ${PROMETHEUS_CONFIG_HASH:-dev}
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    networks: [monitoring]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+
+  # 이미지에 셸과 점검 명령이 없어 헬스체크를 둘 수 없다. 대신 Alloy의 수집 성공 여부로 알림을 보낸다.
+  loki:
+    <<: *common
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    mem_limit: 384m
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    environment:
+      GOMEMLIMIT: 330MiB
+    labels:
+      config-hash: ${LOKI_CONFIG_HASH:-dev}
+    volumes:
+      - ./observability/loki:/etc/loki:ro
+      - loki-data:/loki
+    networks: [monitoring]
+
+  tempo:
+    <<: *common
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    mem_limit: 384m
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    environment:
+      GOMEMLIMIT: 330MiB
+    labels:
+      config-hash: ${TEMPO_CONFIG_HASH:-dev}
+    volumes:
+      - ./observability/tempo:/etc/tempo:ro
+      - tempo-data:/var/tempo
+    networks: [monitoring]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/tempo", "-health"]
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 210MiB
+      # 관리자 비밀번호는 DB를 처음 만들 때만 적용된다.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env에 GRAFANA_ADMIN_PASSWORD를 채우세요}
+      # 비어 있으면 Grafana가 알림 설정을 거부해 시작하지 못하므로 아무도 받지 않는 주소를 넣는다.
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-http://127.0.0.1:9/discord-webhook-url-is-empty}
+      GF_SERVER_ROOT_URL: http://127.0.0.1:${GRAFANA_PORT:-3000}/
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_LANGUAGE: ko-KR
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: Asia/Seoul
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
+      GF_LOG_LEVEL: warn
+      # 외부로 나가는 요청은 Discord 알림만 남긴다.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # 쓰지 않는 기본 데이터 소스는 각각 별도 프로세스로 떠서 메모리를 쓰므로 끈다.
+      GF_PLUGINS_DISABLE_PLUGINS: jaeger,zipkin,mssql,mysql,opentsdb,stackdriver,cloudwatch,elasticsearch,influxdb,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource
+    labels:
+      config-hash: ${GRAFANA_CONFIG_HASH:-dev}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    tmpfs: [/tmp]
+    networks: [monitoring, grafana]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+
+networks:
+  monitoring:
+    internal: true
+  docker-api:
+    internal: true
+  grafana: # 포트 공개와 Discord 전송용
+
+volumes:
+  alloy-data:
+  prometheus-data:
+  loki-data:
+  tempo-data:
+  grafana-data:

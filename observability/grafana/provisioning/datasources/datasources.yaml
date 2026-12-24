@@ -1,0 +1,41 @@
+apiVersion: 1
+prune: true
+
+# $$는 Grafana가 환경 변수로 바꾸지 않게 하는 표기다.
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST
+
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://loki:3100
+    jsonData:
+      # 로그의 trace_id를 누르면 추적으로 이동한다.
+      derivedFields:
+        - name: trace_id
+          matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+          datasourceUid: tempo
+          url: $${__value.raw}
+          urlDisplayLabel: 추적 보기
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200
+    jsonData:
+      # 추적에서 같은 trace_id를 가진 모든 서비스의 로그로 이동한다.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        customQuery: true
+        query: '{service=~".+"} |= "$${__trace.traceId}"'
+      nodeGraph:
+        enabled: true

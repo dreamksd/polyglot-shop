@@ -43,7 +43,7 @@ case "${1:-}" in
       echo "시작 실패. 로그: docker logs $project-<서비스>-1" >&2
       exit 1
     fi
-    echo "실행 중: http://127.0.0.1:8081"
+    echo "실행 중: http://127.0.0.1:8081 (Grafana: http://127.0.0.1:3001)"
     ;;
   down)
     # 프로젝트 이름만으로 찾으므로 .env가 없어도 동작한다.
