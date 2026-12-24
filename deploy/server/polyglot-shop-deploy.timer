@@ -1,0 +1,9 @@
+[Unit]
+Description=polyglot-shop 새 버전 확인 (1분마다)
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+# 개발용 덮어쓰기. deploy/dev.sh가 compose.yaml 뒤에 붙여 쓴다.
+# 프로젝트 이름이 달라 운영과 컨테이너, 네트워크, 볼륨이 섞이지 않는다.
+name: polyglot-shop-dev
+
+services:
+  caddy:
+    environment:
+      SITE_ADDRESS: ":80"
+    ports: !override
+      - "127.0.0.1:8081:80"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: services/frontend/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  productcatalog:
+    build:
+      context: .
+      dockerfile: services/productcatalog/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }

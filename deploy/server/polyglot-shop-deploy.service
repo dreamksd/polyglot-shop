@@ -1,0 +1,9 @@
+[Unit]
+Description=polyglot-shop 자동 배포
+
+[Service]
+Type=oneshot
+ExecStart=%h/polyglot-shop-deploy/bin/deploy.sh
+# 이미지 받기, 교체, 복구까지 끝날 시간. 넘으면 다음 주기에 이어서 정리한다.
+TimeoutStartSec=30min
+NoNewPrivileges=yes
