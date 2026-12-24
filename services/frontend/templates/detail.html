@@ -1,0 +1,14 @@
+{{define "content"}}
+{{- with .Data}}
+<p class="back"><a href="/products">전체 상품</a></p>
+<article class="product" data-product-id="{{.Id}}">
+<div class="stand">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="{{.Name}}" width="240" height="240">{{end}}</div>
+<div class="about">
+<h1>{{.Name}}</h1>
+<p class="price">{{won .PriceKrw}}</p>
+<p class="description">{{.Description}}</p>
+{{if .Category}}<dl><dt>분류</dt><dd>{{.Category}}</dd></dl>{{end}}
+</div>
+</article>
+{{end}}
+{{- end}}

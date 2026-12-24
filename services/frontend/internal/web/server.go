@@ -1,0 +1,250 @@
+// Package web은 상품 화면을 제공하는 HTTP 처리기다.
+package web
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	frontend "polyglot-shop/frontend"
+	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	"polyglot-shop/frontend/internal/telemetry"
+)
+
+const (
+	pageSize       = 12
+	maxQueryRunes  = 100
+	maxIDBytes     = 100
+	catalogTimeout = 2 * time.Second
+	// 요청자가 응답을 기다리지 않고 끊은 경우. 서버 오류로 세지 않는다.
+	statusClientClosed = 499
+)
+
+type server struct {
+	catalog   catalogv1.ProductCatalogServiceClient
+	log       *slog.Logger
+	templates map[string]*template.Template
+}
+
+// page는 모든 화면에 넘기는 값이다.
+type page struct {
+	Title string
+	Query string
+	Data  any
+}
+
+type listData struct {
+	Products         []*catalogv1.Product
+	Total            int
+	Page, Pages      int
+	PrevURL, NextURL string
+}
+
+type messageData struct {
+	Heading, Text string
+	RequestID     string
+	RetryURL      string
+}
+
+// New는 전체 HTTP 처리기를 만든다.
+func New(catalog catalogv1.ProductCatalogServiceClient, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
+	s := &server{catalog: catalog, log: logger, templates: map[string]*template.Template{}}
+	for _, name := range []string{"list", "detail", "message"} {
+		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won}).
+			ParseFS(frontend.Assets, "templates/base.html", "templates/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		s.templates[name] = t
+	}
+	files, err := fs.Sub(frontend.Assets, "static")
+	if err != nil {
+		return nil, err
+	}
+	static, err := s.static(files)
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /{$}", http.RedirectHandler("/products", http.StatusFound))
+	mux.HandleFunc("GET /products", s.list)
+	mux.HandleFunc("GET /products/{id}", s.detail)
+	mux.Handle("GET /static/", static)
+	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	mux.HandleFunc("/", s.fallback)
+	return s.middleware(mux, p), nil
+}
+
+func (s *server) list(w http.ResponseWriter, r *http.Request) {
+	query := cleanQuery(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(query) > maxQueryRunes {
+		s.message(w, r, http.StatusBadRequest, messageData{
+			Heading: "검색어가 너무 깁니다", Text: "검색어를 100자 이내로 줄여서 다시 찾아보세요."})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), catalogTimeout)
+	defer cancel()
+
+	current := parsePage(r.URL.Query().Get("page"))
+	res, err := s.fetch(ctx, query, current)
+	if err == nil {
+		// 마지막 쪽을 넘어가면 마지막 쪽을 보여준다.
+		if last := pageCount(res.GetTotal()); current > last {
+			current = last
+			if res.GetTotal() > 0 {
+				res, err = s.fetch(ctx, query, current)
+			}
+		}
+	}
+	if err != nil {
+		s.catalogError(w, r, err)
+		return
+	}
+
+	data := listData{Products: res.GetProducts(), Total: int(res.GetTotal()), Page: current, Pages: pageCount(res.GetTotal())}
+	if current > 1 {
+		data.PrevURL = listURL(query, current-1)
+	}
+	if current < data.Pages {
+		data.NextURL = listURL(query, current+1)
+	}
+	title := "전체 상품"
+	if query != "" {
+		title = "‘" + query + "’ 검색 결과"
+	}
+	s.render(w, r, http.StatusOK, "list", page{Title: title, Query: query, Data: data})
+}
+
+func (s *server) fetch(ctx context.Context, query string, page int) (*catalogv1.ListProductsResponse, error) {
+	return s.catalog.ListProducts(ctx, &catalogv1.ListProductsRequest{
+		Query: query, Limit: pageSize, Offset: int32((page - 1) * pageSize)})
+}
+
+func (s *server) detail(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	// 저장될 수 없는 id는 상품 서비스에 묻지 않는다.
+	if len(id) > maxIDBytes || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) {
+		s.productNotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), catalogTimeout)
+	defer cancel()
+	p, err := s.catalog.GetProduct(ctx, &catalogv1.GetProductRequest{Id: id})
+	switch status.Code(err) {
+	case codes.OK:
+		s.render(w, r, http.StatusOK, "detail", page{Title: p.GetName(), Data: p})
+	case codes.NotFound, codes.InvalidArgument:
+		s.productNotFound(w, r)
+	default:
+		s.catalogError(w, r, err)
+	}
+}
+
+func (s *server) productNotFound(w http.ResponseWriter, r *http.Request) {
+	s.message(w, r, http.StatusNotFound, messageData{
+		Heading: "상품을 찾을 수 없습니다", Text: "주소가 잘못됐거나 더 이상 팔지 않는 상품입니다."})
+}
+
+func (s *server) fallback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		s.message(w, r, http.StatusMethodNotAllowed, messageData{
+			Heading: "처리할 수 없는 요청입니다", Text: "상품 목록에서 다시 시작해 주세요."})
+		return
+	}
+	s.pageNotFound(w, r)
+}
+
+func (s *server) pageNotFound(w http.ResponseWriter, r *http.Request) {
+	s.message(w, r, http.StatusNotFound, messageData{
+		Heading: "페이지를 찾을 수 없습니다", Text: "주소를 다시 확인하거나 상품 목록에서 찾아보세요."})
+}
+
+// catalogError는 자세한 원인은 로그에만 남기고 화면에는 요청 ID를 보여준다.
+func (s *server) catalogError(w http.ResponseWriter, r *http.Request, err error) {
+	id := requestID(r.Context())
+	if errors.Is(r.Context().Err(), context.Canceled) {
+		w.WriteHeader(statusClientClosed)
+		return
+	}
+	s.log.ErrorContext(r.Context(), "catalog request failed",
+		"request_id", id, "code", status.Code(err).String(), "error", err.Error())
+	s.message(w, r, http.StatusServiceUnavailable, messageData{
+		Heading:   "상품 정보를 불러오지 못했습니다",
+		Text:      "잠시 후 다시 시도해 주세요. 계속 같은 화면이 나오면 아래 요청 ID를 알려 주세요.",
+		RequestID: id, RetryURL: r.URL.RequestURI()})
+}
+
+func (s *server) message(w http.ResponseWriter, r *http.Request, code int, d messageData) {
+	s.render(w, r, code, "message", page{Title: d.Heading, Data: d})
+}
+
+func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name string, p page) {
+	var b bytes.Buffer
+	if err := s.templates[name].Execute(&b, p); err != nil {
+		s.log.ErrorContext(r.Context(), "render failed", "request_id", requestID(r.Context()), "error", err.Error())
+		http.Error(w, "화면을 만들지 못했습니다. 요청 ID: "+requestID(r.Context()), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(code)
+	w.Write(b.Bytes())
+}
+
+// cleanQuery는 저장소가 처리하지 못하는 깨진 글자와 제어 문자를 없앤다.
+func cleanQuery(q string) string {
+	q = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(q, "\uFFFD"))
+	return strings.TrimSpace(q)
+}
+
+func parsePage(v string) int {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return min(n, math.MaxInt32/pageSize)
+}
+
+func pageCount(total int32) int { return max(1, (int(total)+pageSize-1)/pageSize) }
+
+func listURL(query string, page int) string {
+	v := url.Values{"page": {strconv.Itoa(page)}}
+	if query != "" {
+		v.Set("q", query)
+	}
+	return "/products?" + v.Encode()
+}
+
+// won은 12000을 "12,000원"으로 바꾼다.
+func won(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	sign := ""
+	if n < 0 {
+		sign, s = "-", s[1:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return sign + s + "원"
+}

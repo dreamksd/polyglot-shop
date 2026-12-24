@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | 폴리글랏 상점</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top">
+<a class="brand" href="/products"><img src="/static/icon.svg" alt="" width="32" height="32">폴리글랏 상점</a>
+<form class="search" action="/products" role="search">
+<input type="search" name="q" value="{{.Query}}" maxlength="100" placeholder="머그컵, 조명, 노트" aria-label="상품 검색">
+<button>검색</button>
+</form>
+</header>
+<main id="main">
+{{block "content" .}}{{end}}
+</main>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{{define "content"}}
+{{- with .Data}}
+<div class="message">
+<h1>{{.Heading}}</h1>
+<p>{{.Text}}</p>
+{{if .RequestID}}<dl><dt>요청 ID</dt><dd><code>{{.RequestID}}</code></dd></dl>{{end}}
+<p>{{if .RetryURL}}<a class="button" href="{{.RetryURL}}">다시 시도</a>{{else}}<a class="button" href="/products">전체 상품 보기</a>{{end}}</p>
+</div>
+{{end}}
+{{- end}}

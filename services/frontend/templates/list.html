@@ -1,0 +1,29 @@
+{{define "content"}}
+{{- with .Data}}
+<div class="heading">
+<h1>{{$.Title}}</h1>
+{{if .Total}}<p>{{.Total}}개</p>{{end}}
+</div>
+{{if .Products}}
+<ul class="shelves">
+{{range .Products}}<li data-product-id="{{.Id}}">
+<a href="/products/{{.Id}}">
+<span class="stand">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="" width="240" height="240">{{end}}</span>
+<span class="tag"><span class="name">{{.Name}}</span><span class="price">{{won .PriceKrw}}</span></span>
+</a>
+</li>
+{{end}}</ul>
+{{if gt .Pages 1}}<nav class="pages" aria-label="쪽 이동">
+{{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">이전</a>{{else}}<span></span>{{end}}
+<span>{{.Page}} / {{.Pages}}</span>
+{{if .NextURL}}<a href="{{.NextURL}}" rel="next">다음</a>{{else}}<span></span>{{end}}
+</nav>{{end}}
+{{else}}
+<div class="message">
+<p class="lead">찾는 상품이 없습니다.</p>
+{{if $.Query}}<p>더 짧은 낱말로 검색하거나 전체 상품에서 둘러보세요.</p>
+<p><a class="button" href="/products">전체 상품 보기</a></p>{{end}}
+</div>
+{{end}}
+{{end}}
+{{- end}}

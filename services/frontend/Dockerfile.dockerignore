@@ -1,0 +1,5 @@
+*
+!protos
+!services/frontend
+services/frontend/internal/genproto
+services/frontend/test.sh
