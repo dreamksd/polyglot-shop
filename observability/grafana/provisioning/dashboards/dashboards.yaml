@@ -1,0 +1,9 @@
+apiVersion: 1
+
+providers:
+  - name: polyglot-shop
+    folder: polyglot-shop
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

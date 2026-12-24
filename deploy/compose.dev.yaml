@@ -9,6 +9,13 @@ services:
     ports: !override
       - "127.0.0.1:8081:80"
 
+  # 운영과 한 컴퓨터에서 함께 켤 수 있게 포트를 나눈다.
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: http://127.0.0.1:3001/
+    ports: !override
+      - "127.0.0.1:3001:3000"
+
   frontend:
     build:
       context: .

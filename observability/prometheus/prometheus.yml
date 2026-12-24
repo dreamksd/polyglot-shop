@@ -1,0 +1,3 @@
+# 수집은 모두 Alloy가 하고 remote_write로 보낸다. 보관 기간은 compose.yaml의 실행 옵션에 있다.
+global:
+  evaluation_interval: 30s

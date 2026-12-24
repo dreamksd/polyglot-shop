@@ -1,0 +1,45 @@
+# Discord 알림. 주소는 .env의 DISCORD_WEBHOOK_URL에서만 온다.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: discord
+    receivers:
+      - uid: discord
+        type: discord
+        disableResolveMessage: false
+        settings:
+          url: $DISCORD_WEBHOOK_URL
+          use_discord_username: false
+          title: '{{ template "discord.title" . }}'
+          message: '{{ template "discord.message" . }}'
+
+policies:
+  - orgId: 1
+    receiver: discord
+    group_by: [alertname, service]
+    group_wait: 10s
+    group_interval: 1m
+    repeat_interval: 4h
+
+templates:
+  - orgId: 1
+    name: discord
+    template: |
+      {{ define "discord.title" -}}
+      {{ if eq .Status "firing" }}🔴 [장애]{{ else }}🟢 [해소]{{ end }} {{ .CommonLabels.alertname }}{{ with .CommonLabels.service }}: {{ . }}{{ end }}
+      {{- end }}
+
+      {{ define "discord.message" -}}
+      {{ range .Alerts.Firing -}}
+      {{ .Annotations.summary }}
+      감지: {{ .StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}
+      {{ with .Annotations.action }}확인: {{ . }}
+      {{ end }}
+      {{- end }}
+      {{- range .Alerts.Resolved -}}
+      {{ with .Labels.service }}{{ . }} {{ end }}정상으로 돌아왔습니다.
+      감지: {{ .StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}
+      해소: {{ .EndsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}
+      {{ end }}
+      {{- end }}
