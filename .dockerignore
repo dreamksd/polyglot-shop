@@ -1,0 +1,15 @@
+# 빌드에 필요한 것만 보낸다. .env와 .git은 이미지에 들어갈 수 없다.
+*
+!protos
+!services
+
+**/.env*
+**/test.sh
+**/.dockerignore
+**/Dockerfile*
+**/internal/genproto
+**/node_modules
+**/__pycache__
+**/bin
+**/obj
+**/target

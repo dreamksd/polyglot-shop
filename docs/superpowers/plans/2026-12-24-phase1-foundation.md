@@ -23,6 +23,12 @@
 - 헬스체크는 실행 파일의 `healthcheck` 하위 명령으로 한다. 이미지에 curl 등을 넣지 않는다.
 - 비밀 값, 개인정보, 웹훅 URL은 코드, 로그, 명령 인자, 작업 메모에 남기지 않는다.
 
+## 설정 파일 변경 반영 규칙 (T4 확인 결과로 추가)
+
+- 운영은 `~/polyglot-shop-deploy/live` 링크를 `--project-directory`로 쓴다. 경로가 고정되어 배포마다 PostgreSQL이 재시작되지 않는다. `live`는 `up` 직전에 새 버전으로 바꾸고, 성공하면 `current`에 기록한다. 실패하면 `live`를 이전 버전으로 되돌린다.
+- 설정 파일을 연결한 서비스에는 라벨 `config-hash: ${<이름>_CONFIG_HASH:-dev}`를 붙인다. 이름은 `CADDY`, `ALLOY`, `PROMETHEUS`, `LOKI`, `TEMPO`, `GRAFANA`. 내용이 바뀐 서비스만 다시 만들어지고, 복구할 때도 같은 방식으로 되돌아간다.
+- 해시는 T5의 `deploy/config-hash.sh <루트>`가 `이름_CONFIG_HASH=값` 줄로 출력한다. 대상은 `deploy/caddy/`와 `observability/<소문자 이름>/`이며 없는 폴더는 건너뛴다. `deploy.sh`와 `dev.sh`가 함께 쓴다.
+
 ## 놓치기 쉬운 상황
 
 각 항목은 괄호 안의 작업에서 테스트로 고정한다.
