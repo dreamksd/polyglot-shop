@@ -1,0 +1,7 @@
+*
+!protos
+!services/user
+**/node_modules
+services/user/dist
+services/user/src/genproto
+services/user/test.sh
