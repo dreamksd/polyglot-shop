@@ -1,0 +1,31 @@
+{{define "content"}}
+{{- with .Data}}
+<div class="auth">
+<h1>{{$.Title}}</h1>
+{{if .Error}}<div class="alert" id="form-error" role="alert">
+<p>{{.Error}}</p>
+{{if .RequestID}}<p>요청 ID <code>{{.RequestID}}</code></p>{{end}}
+</div>{{end}}
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="next" value="{{.Next}}">
+<div class="field">
+<label for="email">이메일</label>
+<input type="email" id="email" name="email" value="{{.Email}}" autocomplete="email" required
+{{- if .EmailError}} aria-invalid="true" aria-describedby="email-error"{{else if .Invalid}} aria-invalid="true" aria-describedby="form-error"{{end}}>
+{{if .EmailError}}<p class="error" id="email-error">{{.EmailError}}</p>{{end}}
+</div>
+<div class="field">
+<label for="password">비밀번호</label>
+<input type="password" id="password" name="password" autocomplete="{{if .SignUp}}new-password{{else}}current-password{{end}}" required
+{{- if .PasswordError}} aria-invalid="true" aria-describedby="{{if .SignUp}}password-hint {{end}}password-error"
+{{- else if .Invalid}} aria-invalid="true" aria-describedby="{{if .SignUp}}password-hint {{end}}form-error"
+{{- else if .SignUp}} aria-describedby="password-hint"{{end}}>
+{{if .SignUp}}<p class="hint" id="password-hint">8~128자로 입력하세요.</p>{{end}}
+{{if .PasswordError}}<p class="error" id="password-error">{{.PasswordError}}</p>{{end}}
+</div>
+<button class="button">{{$.Title}}</button>
+</form>
+<p class="switch">{{if .SignUp}}이미 가입했다면 <a href="{{$.LoginURL}}">로그인하기</a>{{else}}아직 회원이 아니라면 <a href="{{$.SignUpURL}}">회원가입하기</a>{{end}}</p>
+</div>
+{{end}}
+{{- end}}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
 )
@@ -68,9 +69,12 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
-	addr := os.Getenv("CATALOG_ADDR")
-	if addr == "" {
+	catalogAddr, userAddr := os.Getenv("CATALOG_ADDR"), os.Getenv("USER_ADDR")
+	if catalogAddr == "" {
 		return errors.New("CATALOG_ADDR is required")
+	}
+	if userAddr == "" {
+		return errors.New("USER_ADDR is required")
 	}
 	p, err := port()
 	if err != nil {
@@ -80,12 +84,17 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	conn, err := web.DialCatalog(addr, providers)
+	catalog, err := web.Dial(catalogAddr, providers)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	handler, err := web.New(catalogv1.NewProductCatalogServiceClient(conn), logger, providers)
+	defer catalog.Close()
+	user, err := web.Dial(userAddr, providers)
+	if err != nil {
+		return err
+	}
+	defer user.Close()
+	handler, err := web.New(catalogv1.NewProductCatalogServiceClient(catalog), userv1.NewUserServiceClient(user), logger, providers)
 	if err != nil {
 		return err
 	}

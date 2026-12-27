@@ -1,4 +1,4 @@
-// Package web은 상품 화면을 제공하는 HTTP 처리기다.
+// Package web은 상품과 회원 화면을 제공하는 HTTP 처리기다.
 package web
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	frontend "polyglot-shop/frontend"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 )
 
@@ -36,6 +37,7 @@ const (
 
 type server struct {
 	catalog   catalogv1.ProductCatalogServiceClient
+	user      userv1.UserServiceClient
 	log       *slog.Logger
 	templates map[string]*template.Template
 }
@@ -45,6 +47,11 @@ type page struct {
 	Title string
 	Query string
 	Data  any
+	Next  string // 로그인한 뒤 돌아올 주소. 비우면 render가 현재 화면으로 채운다.
+
+	// render가 채운다.
+	Account             account
+	LoginURL, SignUpURL string
 }
 
 type listData struct {
@@ -57,13 +64,14 @@ type listData struct {
 type messageData struct {
 	Heading, Text string
 	RequestID     string
-	RetryURL      string
+	RetryURL      string // 다시 열 주소
+	RetryPost     string // 다시 POST로 보낼 주소
 }
 
 // New는 전체 HTTP 처리기를 만든다.
-func New(catalog catalogv1.ProductCatalogServiceClient, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
-	s := &server{catalog: catalog, log: logger, templates: map[string]*template.Template{}}
-	for _, name := range []string{"list", "detail", "message"} {
+func New(catalog catalogv1.ProductCatalogServiceClient, user userv1.UserServiceClient, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
+	s := &server{catalog: catalog, user: user, log: logger, templates: map[string]*template.Template{}}
+	for _, name := range []string{"list", "detail", "message", "auth"} {
 		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won}).
 			ParseFS(frontend.Assets, "templates/base.html", "templates/"+name+".html")
 		if err != nil {
@@ -82,12 +90,21 @@ func New(catalog catalogv1.ProductCatalogServiceClient, logger *slog.Logger, p t
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", http.RedirectHandler("/products", http.StatusFound))
-	mux.HandleFunc("GET /products", s.list)
-	mux.HandleFunc("GET /products/{id}", s.detail)
+	mux.HandleFunc("GET /products", prefetch(s.list))
+	mux.HandleFunc("GET /products/{id}", prefetch(s.detail))
+	mux.HandleFunc("GET /signup", s.authForm)
+	mux.HandleFunc("POST /signup", s.signUp)
+	mux.HandleFunc("GET /login", s.authForm)
+	mux.HandleFunc("POST /login", s.logIn)
+	mux.HandleFunc("POST /logout", s.logOut)
 	mux.Handle("GET /static/", static)
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/", s.fallback)
-	return s.middleware(mux, p), nil
+
+	// 다른 출처의 POST는 user를 부르기 전에 막는다.
+	csrf := http.NewCrossOriginProtection()
+	csrf.SetDenyHandler(http.HandlerFunc(s.crossOrigin))
+	return s.middleware(csrf.Handler(s.withAccount(mux)), p), nil
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
@@ -195,14 +212,30 @@ func (s *server) message(w http.ResponseWriter, r *http.Request, code int, d mes
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name string, p page) {
+	if lookUp := stateOf(r.Context()).account; lookUp != nil {
+		p.Account = lookUp()
+	}
+	if p.Next == "" {
+		p.Next = defaultNext
+		if r.Method == http.MethodGet {
+			p.Next = safeNext(r.URL.RequestURI())
+		}
+	}
+	p.LoginURL, p.SignUpURL = authURL("/login", p.Next), authURL("/signup", p.Next)
+
 	var b bytes.Buffer
 	if err := s.templates[name].Execute(&b, p); err != nil {
 		s.log.ErrorContext(r.Context(), "render failed", "request_id", requestID(r.Context()), "error", err.Error())
 		http.Error(w, "화면을 만들지 못했습니다. 요청 ID: "+requestID(r.Context()), http.StatusInternalServerError)
 		return
 	}
+	if p.Account.expired {
+		clearSession(w, r)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.WriteHeader(code)
 	w.Write(b.Bytes())
 }

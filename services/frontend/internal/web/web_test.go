@@ -28,7 +28,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	"polyglot-shop/frontend/internal/fakecatalog"
+	"polyglot-shop/frontend/internal/fakeuser"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
 )
@@ -53,6 +55,8 @@ type env struct {
 	addr    string
 	catalog *fakecatalog.Server
 	grpc    *grpc.Server
+	user    *fakeuser.Server
+	users   *grpc.Server
 	logs    *logBuffer
 	spans   *tracetest.SpanRecorder
 	metrics *sdkmetric.ManualReader
@@ -66,12 +70,17 @@ type response struct {
 
 func serveCatalog(t *testing.T, addr string, c *fakecatalog.Server) (*grpc.Server, string) {
 	t.Helper()
+	return serve(t, addr, func(s *grpc.Server) { catalogv1.RegisterProductCatalogServiceServer(s, c) })
+}
+
+func serve(t *testing.T, addr string, register func(*grpc.Server)) (*grpc.Server, string) {
+	t.Helper()
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := grpc.NewServer()
-	catalogv1.RegisterProductCatalogServiceServer(s, c)
+	register(s)
 	go s.Serve(l)
 	t.Cleanup(s.Stop)
 	return s, l.Addr().String()
@@ -79,8 +88,10 @@ func serveCatalog(t *testing.T, addr string, c *fakecatalog.Server) (*grpc.Serve
 
 func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 	t.Helper()
-	e := &env{t: t, catalog: fakecatalog.New(products), logs: &logBuffer{}}
+	e := &env{t: t, catalog: fakecatalog.New(products), user: fakeuser.New(), logs: &logBuffer{}}
 	e.grpc, e.addr = serveCatalog(t, "127.0.0.1:0", e.catalog)
+	users, userAddr := serve(t, "127.0.0.1:0", func(s *grpc.Server) { userv1.RegisterUserServiceServer(s, e.user) })
+	e.users = users
 
 	providers := telemetry.Disabled()
 	if tracing {
@@ -92,12 +103,17 @@ func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 			Propagator: propagation.TraceContext{},
 		}
 	}
-	conn, err := web.DialCatalog(e.addr, providers)
+	conn, err := web.Dial(e.addr, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	h, err := web.New(catalogv1.NewProductCatalogServiceClient(conn), telemetry.NewLogger(e.logs, "frontend"), providers)
+	userConn, err := web.Dial(userAddr, providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { userConn.Close() })
+	h, err := web.New(catalogv1.NewProductCatalogServiceClient(conn), userv1.NewUserServiceClient(userConn), telemetry.NewLogger(e.logs, "frontend"), providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +125,12 @@ func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 
 func (e *env) do(method, path string, header ...string) response {
 	e.t.Helper()
-	req, err := http.NewRequest(method, e.url+path, nil)
+	return e.send(method, path, "", header...)
+}
+
+func (e *env) send(method, path, body string, header ...string) response {
+	e.t.Helper()
+	req, err := http.NewRequest(method, e.url+path, strings.NewReader(body))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -455,6 +476,23 @@ func (e *env) waitSpans(n int) {
 	e.t.Fatalf("span이 %d개보다 적다", n)
 }
 
+func (e *env) collect() (rm metricdata.ResourceMetrics) {
+	e.t.Helper()
+	if err := e.metrics.Collect(context.Background(), &rm); err != nil {
+		e.t.Fatal(err)
+	}
+	return rm
+}
+
+func (e *env) metricDump() string {
+	e.t.Helper()
+	b, err := json.Marshal(e.collect())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestMetricCardinality(t *testing.T) {
 	t.Parallel()
 	e := start(t, true, fakecatalog.Products())
@@ -468,13 +506,10 @@ func TestMetricCardinality(t *testing.T) {
 	e.get("/healthz")
 	e.waitSpans(22)
 
-	var rm metricdata.ResourceMetrics
-	if err := e.metrics.Collect(context.Background(), &rm); err != nil {
-		t.Fatal(err)
-	}
-	dump, _ := json.Marshal(rm)
+	rm := e.collect()
+	dump := e.metricDump()
 	for _, bad := range []string{"evil-", "none-", "wrong", "ODD", "비밀검색어", "healthz", "style.css"} {
-		if strings.Contains(string(dump), bad) {
+		if strings.Contains(dump, bad) {
 			t.Errorf("지표에 %q가 남았다", bad)
 		}
 	}
@@ -514,7 +549,7 @@ func TestMetricCardinality(t *testing.T) {
 
 func TestPanicBecomes500(t *testing.T) {
 	t.Parallel()
-	h, err := web.New(nil, slog.New(slog.DiscardHandler), telemetry.Disabled())
+	h, err := web.New(nil, nil, slog.New(slog.DiscardHandler), telemetry.Disabled())
 	if err != nil {
 		t.Fatal(err)
 	}

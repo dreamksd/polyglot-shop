@@ -15,6 +15,12 @@
 <input type="search" name="q" value="{{.Query}}" maxlength="100" placeholder="머그컵, 조명, 노트" aria-label="상품 검색">
 <button>검색</button>
 </form>
+{{if .Account.Known}}<nav class="account" aria-label="계정">
+{{if .Account.Email}}<span class="who" title="{{.Account.Email}}">{{.Account.Email}}</span>
+<form method="post" action="/logout"><button>로그아웃</button></form>
+{{else}}<a href="{{.LoginURL}}">로그인</a>
+<a href="{{.SignUpURL}}">회원가입</a>
+{{end}}</nav>{{end}}
 </header>
 <main id="main">
 {{block "content" .}}{{end}}
