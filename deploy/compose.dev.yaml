@@ -27,3 +27,9 @@ services:
       context: .
       dockerfile: services/productcatalog/Dockerfile
       args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  user:
+    build:
+      context: .
+      dockerfile: services/user/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }

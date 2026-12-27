@@ -17,7 +17,7 @@ tmp=$(mktemp -d)
 
 [[ -n $(docker ps -q --filter "name=^$project-grafana-1$") ]] || deploy/dev.sh up
 
-export FRONTEND_IMAGE=$project/frontend:dev PRODUCTCATALOG_IMAGE=$project/productcatalog:dev
+export FRONTEND_IMAGE=$project/frontend:dev PRODUCTCATALOG_IMAGE=$project/productcatalog:dev USER_IMAGE=$project/user:dev
 if [[ -x deploy/config-hash.sh ]]; then
   while IFS= read -r line; do export "${line?}"; done < <(deploy/config-hash.sh .)
 fi
@@ -117,7 +117,7 @@ count() { python3 -c 'import json, sys; print(len(json.load(sys.stdin)["data"]["
 prom_count() { [[ $(prom "$1" | count) == "$2" ]]; }
 
 wait_for 60 "모니터링 대상이 모두 정상이 아님" \
-  prom_count '(probe_success or pg_up or up{job=~"probe|postgres|monitoring"}) == 1' 10
+  prom_count '(probe_success or pg_up or up{job=~"probe|postgres|monitoring"}) == 1' 11
 
 request_id=$(curl -sS -m 10 -D - -o /dev/null "$shop/products" | tr -d '\r' | sed -n 's/^x-request-id: //Ip')
 [[ $request_id =~ ^[0-9a-f]{32}$ ]] || fail "응답에 X-Request-ID가 없음"
