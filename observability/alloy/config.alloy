@@ -408,6 +408,13 @@ prometheus.exporter.blackbox "services" {
 		labels  = {"service" = "productcatalog"}
 	}
 
+	target {
+		name    = "user"
+		address = "user:50051"
+		module  = "grpc"
+		labels  = {"service" = "user"}
+	}
+
 	// frontend가 멈춰도 Caddy까지 중단으로 보지 않도록 연결만 확인한다.
 	target {
 		name    = "caddy"

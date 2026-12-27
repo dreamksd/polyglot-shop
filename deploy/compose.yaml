@@ -50,8 +50,10 @@ services:
     stop_grace_period: 15s
     environment:
       CATALOG_ADDR: productcatalog:50051
+      USER_ADDR: user:50051
     networks: [edge, app]
-    depends_on: [productcatalog]
+    # 시작 순서만 정한다. 뒤의 서비스가 멈춰 있어도 frontend는 뜬다.
+    depends_on: [productcatalog, user]
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "/frontend", "healthcheck"]
@@ -72,6 +74,22 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "/productcatalog", "healthcheck"]
+
+  user:
+    <<: *common
+    image: ${USER_IMAGE:?USER_IMAGE가 없습니다. release.env를 확인하세요}
+    mem_limit: 160m
+    read_only: true
+    stop_grace_period: 15s
+    environment:
+      DATABASE_URL: postgres://user@postgres:5432/user_db?sslmode=disable
+      PGPASSWORD: ${USER_DB_PASSWORD:?.env에 USER_DB_PASSWORD를 채우세요}
+    networks: [app]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/nodejs/bin/node", "/app/dist/src/main.js", "healthcheck"]
 
   postgres:
     <<: *common
