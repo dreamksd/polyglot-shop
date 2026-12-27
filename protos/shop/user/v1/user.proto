@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package shop.user.v1;
+
+option java_multiple_files = true;
+option java_package = "shop.user.v1";
+option csharp_namespace = "Shop.User.V1";
+
+service UserService {
+  // 가입하고 바로 로그인한다.
+  // INVALID_ARGUMENT: 이메일이나 비밀번호 형식 오류. ALREADY_EXISTS: 이미 가입한 이메일.
+  // RESOURCE_EXHAUSTED: 가입 시도가 너무 많음.
+  rpc SignUp(SignUpRequest) returns (SessionResponse);
+  // UNAUTHENTICATED: 이메일 또는 비밀번호가 틀림. 어느 쪽인지 구분하지 않는다.
+  // RESOURCE_EXHAUSTED: 실패가 너무 많음.
+  rpc LogIn(LogInRequest) returns (SessionResponse);
+  // UNAUTHENTICATED: 없거나 만료되었거나 로그아웃한 세션.
+  rpc GetSession(GetSessionRequest) returns (User);
+  // 세션을 폐기한다. 이미 없는 세션이어도 성공한다.
+  rpc LogOut(LogOutRequest) returns (LogOutResponse);
+}
+
+message User {
+  string id = 1;  // UUID
+  string email = 2;  // 앞뒤 공백을 없애고 소문자로 바꾼 값
+}
+
+message SignUpRequest {
+  string email = 1;  // 최대 254자
+  string password = 2;  // 8~128자
+  string client_ip = 3;  // 시도 횟수 제한에만 쓰며 저장하거나 기록하지 않는다.
+}
+
+message LogInRequest {
+  string email = 1;
+  string password = 2;
+  string client_ip = 3;  // SignUpRequest와 같음
+}
+
+message SessionResponse {
+  User user = 1;
+  string session_token = 2;  // 쿠키에 담을 값. 로그에 남기지 않는다.
+  int64 expires_at_unix = 3;  // 만료 시각(초)
+}
+
+message GetSessionRequest {
+  string session_token = 1;
+}
+
+message LogOutRequest {
+  string session_token = 1;
+}
+
+message LogOutResponse {}
