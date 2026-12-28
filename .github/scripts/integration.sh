@@ -34,6 +34,6 @@ compose config -q
 compose pull -q --policy missing
 compose up -d --wait --wait-timeout 180 --pull never
 deploy/smoke.sh "http://127.0.0.1:$HTTP_PORT"
-for phase in 1 2; do
+for phase in 1 2 3; do
   "tests/e2e/phase$phase.sh" "http://127.0.0.1:$HTTP_PORT" "http://127.0.0.1:$GRAFANA_PORT"
 done
