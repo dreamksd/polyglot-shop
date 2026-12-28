@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package shop.cart.v1;
+
+option java_multiple_files = true;
+option java_package = "shop.cart.v1";
+option csharp_namespace = "Shop.Cart.V1";
+
+// 가격과 상품명은 다루지 않는다. 상품이 실제로 있는지는 호출하는 쪽이 확인한다.
+// 모든 요청: 형식이 틀리면 INVALID_ARGUMENT, 저장소가 응답하지 않으면 UNAVAILABLE.
+service CartService {
+  // 담은 적이 없거나 만료된 장바구니는 빈 결과다.
+  rpc GetCart(GetCartRequest) returns (Cart);
+  // 수량을 더한다. FAILED_PRECONDITION: 상품당 99개 또는 50종류를 넘음. 이때 장바구니는 그대로다.
+  // 다시 보내면 또 더해지므로 자동 재시도하지 않는다.
+  rpc AddItem(AddItemRequest) returns (Cart);
+  // 수량을 지정한 값으로 바꾼다. 0이면 뺀다. 담겨 있지 않은 상품은 NOT_FOUND. 단, 0이면 성공한다.
+  rpc SetItemQuantity(SetItemQuantityRequest) returns (Cart);
+  // 비회원 장바구니를 회원 장바구니에 더하고 비회원 쪽은 지운다. 다시 보내도 한 번만 합쳐진다.
+  // 같은 상품은 99개까지만 더한다. 50종류를 넘는 비회원 상품은 버린다.
+  rpc MergeCart(MergeCartRequest) returns (Cart);
+  // 주문한 수량만큼 뺀다. 주문하는 사이 새로 담은 것은 남는다. 같은 order_id는 한 번만 적용한다.
+  rpc RemoveOrderedItems(RemoveOrderedItemsRequest) returns (RemoveOrderedItemsResponse);
+}
+
+message Owner {
+  oneof owner {
+    string user_id = 1;  // UUID
+    string guest_token = 2;  // 무작위 32바이트의 base64url(43자). 로그에 남기지 않는다.
+  }
+}
+
+message Item {
+  string product_id = 1;  // 1~100바이트, 공백과 제어 문자 없음
+  int32 quantity = 2;  // 1~99
+}
+
+message Cart {
+  repeated Item items = 1;  // 처음 담은 순서
+}
+
+message GetCartRequest {
+  Owner owner = 1;
+}
+
+message AddItemRequest {
+  Owner owner = 1;
+  Item item = 2;
+}
+
+message SetItemQuantityRequest {
+  Owner owner = 1;
+  string product_id = 2;
+  int32 quantity = 3;  // 0~99
+}
+
+message MergeCartRequest {
+  string guest_token = 1;
+  string user_id = 2;
+}
+
+message RemoveOrderedItemsRequest {
+  string user_id = 1;
+  string order_id = 2;  // UUID
+  repeated Item items = 3;  // 1~50개
+}
+
+message RemoveOrderedItemsResponse {}
