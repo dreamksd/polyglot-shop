@@ -382,6 +382,44 @@ postgres_database "order" {
 	forward_to = [prometheus.remote_write.default.receiver]
 }
 
+// ---------- Redis ----------
+
+prometheus.exporter.redis "cart" {
+	redis_addr = "redis:6379"
+}
+
+prometheus.scrape "redis" {
+	targets         = prometheus.exporter.redis.cart.targets
+	scrape_interval = "15s"
+	forward_to      = [prometheus.relabel.redis.receiver]
+}
+
+// 상태, 메모리, 키 수, 메모리가 차서 제거된 키 수, 명령 수. 중단 알림은 아래 상태 점검이 맡는다.
+prometheus.relabel "redis" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "redis_(up|memory_(used|used_rss|max)_bytes|db_keys|db_keys_expiring|evicted_keys_total|commands_processed_total)"
+		action        = "keep"
+	}
+
+	rule {
+		target_label = "service"
+		replacement  = "redis"
+	}
+
+	rule {
+		target_label = "job"
+		replacement  = "redis"
+	}
+
+	rule {
+		action = "labeldrop"
+		regex  = "instance"
+	}
+}
+
 // ---------- 상태 점검 ----------
 
 // 새 서비스는 여기에 target을 추가하면 중단 알림과 대시보드에 함께 나온다.
@@ -391,6 +429,12 @@ prometheus.exporter.blackbox "services" {
 			"http" = {"prober" = "http", "timeout" = "5s", "http" = {"preferred_ip_protocol" = "ip4", "follow_redirects" = false}},
 			"grpc" = {"prober" = "grpc", "timeout" = "5s", "grpc" = {"preferred_ip_protocol" = "ip4"}},
 			"tcp"  = {"prober" = "tcp", "timeout"  = "5s", "tcp"  = {"preferred_ip_protocol" = "ip4"}},
+			// 연결은 받지만 답하지 못하는 상태도 중단으로 본다.
+			"redis" = {"prober" = "tcp", "timeout" = "5s", "tcp" = {
+					"preferred_ip_protocol" = "ip4",
+					"query_response"        = [{"send" = "PING"}, {"expect" = "^\\+PONG"}],
+				},
+			},
 		},
 	})
 
@@ -413,6 +457,27 @@ prometheus.exporter.blackbox "services" {
 		address = "user:50051"
 		module  = "grpc"
 		labels  = {"service" = "user"}
+	}
+
+	target {
+		name    = "cart"
+		address = "cart:50051"
+		module  = "grpc"
+		labels  = {"service" = "cart"}
+	}
+
+	target {
+		name    = "order"
+		address = "order:50051"
+		module  = "grpc"
+		labels  = {"service" = "order"}
+	}
+
+	target {
+		name    = "redis"
+		address = "redis:6379"
+		module  = "redis"
+		labels  = {"service" = "redis"}
 	}
 
 	// frontend가 멈춰도 Caddy까지 중단으로 보지 않도록 연결만 확인한다.

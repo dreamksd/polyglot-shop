@@ -51,9 +51,11 @@ services:
     environment:
       CATALOG_ADDR: productcatalog:50051
       USER_ADDR: user:50051
+      CART_ADDR: cart:50051
+      ORDER_ADDR: order:50051
     networks: [edge, app]
     # 시작 순서만 정한다. 뒤의 서비스가 멈춰 있어도 frontend는 뜬다.
-    depends_on: [productcatalog, user]
+    depends_on: [productcatalog, user, cart, order]
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "/frontend", "healthcheck"]
@@ -91,6 +93,71 @@ services:
       <<: *healthcheck
       test: ["CMD", "/nodejs/bin/node", "/app/dist/src/main.js", "healthcheck"]
 
+  cart:
+    <<: *common
+    image: ${CART_IMAGE:?CART_IMAGE가 없습니다. release.env를 확인하세요}
+    mem_limit: 160m
+    read_only: true
+    stop_grace_period: 15s
+    environment:
+      REDIS_ADDR: redis:6379
+    networks: [app, cart-data]
+    # 시작 순서만 정한다. Redis가 멈춰 있어도 cart는 뜨고, 돌아오면 스스로 회복한다.
+    depends_on: [redis]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/app/cart", "healthcheck"]
+
+  order:
+    <<: *common
+    image: ${ORDER_IMAGE:?ORDER_IMAGE가 없습니다. release.env를 확인하세요}
+    mem_limit: 512m
+    read_only: true
+    stop_grace_period: 15s
+    environment:
+      DATABASE_URL: postgres://order@postgres:5432/order_db?sslmode=disable
+      PGPASSWORD: ${ORDER_DB_PASSWORD:?.env에 ORDER_DB_PASSWORD를 채우세요}
+      CART_ADDR: cart:50051
+      CATALOG_ADDR: productcatalog:50051
+    networks: [app]
+    # order는 시작할 때 cart와 productcatalog를 최대 3초 기다리므로 먼저 띄운다. 멈춰 있어도 order는 뜬다.
+    depends_on:
+      postgres: { condition: service_healthy }
+      cart: { condition: service_started }
+      productcatalog: { condition: service_started }
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/usr/bin/java", "@/app/healthcheck.args"]
+
+  # 비밀번호 대신 네트워크로 막는다. cart-data에는 cart와 지표를 모으는 Alloy만 들어온다.
+  redis:
+    <<: *common
+    image: redis:8.12.2-alpine3.23@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    user: redis
+    mem_limit: 128m # AOF를 다시 쓰는 동안 더 쓰므로 maxmemory의 두 배 넘게 둔다.
+    read_only: true
+    stop_grace_period: 15s
+    # 이미지의 시작 스크립트는 쓰지 않는 모듈 4개를 불러와 메모리를 10MB 넘게 더 쓰므로 서버를 바로 실행한다.
+    entrypoint: [redis-server]
+    # 메모리가 차면 만료 시간이 있는 비회원 장바구니만 지운다. 회원 장바구니는 남는다.
+    command:
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - ""
+      - --maxmemory
+      - 48mb
+      - --maxmemory-policy
+      - volatile-ttl
+    volumes:
+      - redis-data:/data
+    networks: [cart-data]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+
   postgres:
     <<: *common
     image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
@@ -120,8 +187,11 @@ services:
 networks:
   edge:
   app:
+  cart-data:
+    internal: true
 
 volumes:
   postgres-data:
+  redis-data:
   caddy-data:
   caddy-config:

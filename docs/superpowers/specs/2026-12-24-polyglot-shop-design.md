@@ -164,10 +164,10 @@ main → 테스트 → 바뀐 서비스 빌드 → GHCR 업로드 → 통합 테
 | 구분 | 상한(MB) | 합계 |
 |---|---|---|
 | 앱 | frontend 64, user 160, productcatalog 64, cart 160, order 512, recommendation 128 | 1,088 |
-| 데이터와 프록시 | PostgreSQL 384, Redis 96, Caddy 64 | 544 |
+| 데이터와 프록시 | PostgreSQL 384, Redis 128, Caddy 64 | 576 |
 | 모니터링 | Prometheus 512, Loki 384, Tempo 384, Alloy 384, Grafana 256 | 1,920 |
 | 필요할 때만 | loadgenerator 128 | 128 |
-| **전체** | | **3,680** |
+| **전체** | | **3,712** |
 
 ## 10. 저장소 구조
 

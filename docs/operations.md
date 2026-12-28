@@ -133,6 +133,17 @@ ssh -L 3000:127.0.0.1:3000 <사용자>@<서버>
 
 http://127.0.0.1:3000 에 `admin`과 서버 `.env`의 `GRAFANA_ADMIN_PASSWORD`로 로그인한다. `.env`에서 `GRAFANA_PORT`를 바꿨다면 두 번째 3000을 그 값으로 바꾼다.
 
+## 장바구니 저장소(Redis)
+
+장바구니는 `redis-data` 볼륨에 남아 재시작과 배포 뒤에도 유지된다. 1초마다 디스크에 쓰므로 서버가 갑자기 꺼지면 마지막 1초의 변경은 사라질 수 있다. 비밀번호가 없는 대신 내부 네트워크 `cart-data`에 두어 cart와 Alloy만 접속한다. 이 네트워크에 다른 서비스를 넣거나 포트를 열지 않는다.
+
+```bash
+docker exec polyglot-shop-redis-1 redis-cli info memory     # used_memory가 maxmemory(48MB)에 가까운지
+docker exec polyglot-shop-redis-1 redis-cli info stats      # evicted_keys: 메모리가 차서 지운 비회원 장바구니 수
+```
+
+메모리가 차면 만료가 가까운 비회원 장바구니부터 지운다. 회원 장바구니와 주문 처리 기록(`cart:orders:<회원 ID>`, 주문한 회원마다 하나)은 지우지 않으므로, 이것만으로 가득 차면 담기가 503으로 실패한다. 그때는 `deploy/compose.yaml`에서 redis의 `--maxmemory`와 `mem_limit`를 함께 늘린다. 디스크에 다시 쓰는 동안 메모리를 더 쓰므로 `mem_limit`는 `--maxmemory`의 두 배 이상으로 둔다.
+
 ## 비밀 값 교체
 
 비밀 값을 명령 인자, 저장소, 메신저에 적지 않는다.

@@ -142,7 +142,7 @@
 
 **사용:** T10, T11의 이미지와 헬스체크, T12의 새 환경 변수. 이미지 변수는 `CART_IMAGE`, `ORDER_IMAGE`
 
-- [ ] `redis`: 상한 96MB, AOF(`everysec`), 볼륨 `redis-data`, `maxmemory 48mb`, `volatile-ttl`. 메모리가 차면 만료 시간이 있는 비회원 장바구니만 지워지고 회원 장바구니는 남는다. 비밀번호 대신 cart, redis, Alloy만 들어가는 내부 네트워크 `cart-data`에 두고 포트는 열지 않는다. 다른 서비스와 같은 보안 설정과 헬스체크
+- [ ] `redis`: 상한 128MB(한계 시험에서 96MB를 넘겨 올림), AOF(`everysec`), 볼륨 `redis-data`, `maxmemory 48mb`, `volatile-ttl`. 메모리가 차면 만료 시간이 있는 비회원 장바구니만 지워지고 회원 장바구니는 남는다. 비밀번호 대신 cart, redis, Alloy만 들어가는 내부 네트워크 `cart-data`에 두고 포트는 열지 않는다. 다른 서비스와 같은 보안 설정과 헬스체크
 - [ ] `cart`(160MB), `order`(512MB)를 기존 서비스와 같은 방식으로 추가하고, frontend에 `CART_ADDR`, `ORDER_ADDR`을 준다. `postgres` 서비스 정의는 바꾸지 않는다.
 - [ ] Alloy가 cart와 order를 점검하고 Redis의 상태, 메모리, 키 수, 제거된 키 수, 명령 수를 `service="redis"`로 수집한다. Redis가 멈추면 기존 중단 알림에 걸려야 한다. 대시보드 화면은 T18에서 만든다.
 - [ ] 확인: `dev.sh up` 후 smoke, `phase1.sh`, `phase2.sh` 통과. PostgreSQL이 다시 만들어지지 않음. frontend 컨테이너에서 Redis에 접속할 수 없음. 담기부터 주문까지 한 추적에 frontend → order → cart, productcatalog, DB가 이어짐. 컨테이너별 실제 메모리 기록

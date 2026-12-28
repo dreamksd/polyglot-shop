@@ -38,6 +38,16 @@ services:
       <<: *otel
       OTEL_SERVICE_NAME: user
 
+  cart:
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: cart
+
+  order:
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: order
+
   # 도커 소켓은 이 컨테이너만 가진다. 컨테이너 목록, 상태, 로그, 네트워크 조회만 통과시킨다.
   # 상태 조회에는 다른 컨테이너의 환경 변수도 들어 있으므로 Alloy만 접속하게 한다.
   docker-socket-proxy:
@@ -84,8 +94,8 @@ services:
       - ./observability/alloy:/etc/alloy:ro
       - /sys/fs/cgroup:/sys/fs/cgroup:ro # 컨테이너별 CPU, 메모리
       - alloy-data:/var/lib/alloy/data
-    # edge는 Caddy 점검에만 쓴다.
-    networks: [app, edge, monitoring, docker-api]
+    # edge는 Caddy 점검에만, cart-data는 Redis 점검과 지표에만 쓴다.
+    networks: [app, edge, cart-data, monitoring, docker-api]
     healthcheck:
       <<: *healthcheck
       test:
