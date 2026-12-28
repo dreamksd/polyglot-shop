@@ -528,7 +528,7 @@ func TestNoPersonalDataInTelemetry(t *testing.T) {
 		}
 	}
 	all += e.metricDump()
-	for _, secret := range []string{testEmail, url.QueryEscape(testEmail), testPassword, "9271", token, ip} {
+	for _, secret := range []string{testEmail, url.QueryEscape(testEmail), testPassword, "pass-9271", "wrong-9271", token, ip} {
 		if strings.Contains(all, secret) {
 			t.Errorf("로그, 추적, 지표에 %q가 남았다", secret)
 		}

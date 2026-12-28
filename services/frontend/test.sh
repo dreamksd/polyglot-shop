@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# frontend 전체 테스트: 단위·통합 테스트 후 런타임 이미지를 가짜 catalog, user와 함께 띄워 확인한다.
+# frontend 전체 테스트: 단위·통합 테스트 후 런타임 이미지를 가짜 catalog, user, cart, order와 함께 띄워 확인한다.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 id="frontend-test-$$"
-net="$id-net" catalog="$id-catalog" user="$id-user" web="$id-web"
+net="$id-net" catalog="$id-catalog" user="$id-user" cart="$id-cart" order="$id-order" web="$id-web"
 tmp="$(mktemp -d)"
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then docker logs "$web" 2>&1 | tail -20 || true; fi
-  docker rm -f "$web" "$catalog" "$user" "$id-unit" "$id-noaddr" >/dev/null 2>&1 || true
+  docker rm -f "$web" "$catalog" "$user" "$cart" "$order" "$id-unit" "$id-noaddr" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   # 이번 실행의 이름만 지운다. 빌드 캐시는 남아 다음 실행이 빠르다.
-  docker rmi "$id:unit" "$id:runtime" "$id:fakecatalog" "$id:fakeuser" >/dev/null 2>&1 || true
+  docker rmi "$id:unit" "$id:runtime" "$id:fakes" >/dev/null 2>&1 || true
   rm -rf "$tmp"
   exit "$status"
 }
@@ -31,27 +31,31 @@ expect() {
 # 메모리를 아끼려고 빌드는 하나씩 한다.
 echo "== 이미지 빌드"
 build --target test -t "$id:unit"
-build --target fakecatalog -t "$id:fakecatalog"
-build --target fakeuser -t "$id:fakeuser"
+build --target fakes -t "$id:fakes"
 build --target runtime --build-arg GIT_SHA=test-sha -t "$id:runtime"
 
 echo "== 단위·통합 테스트와 런타임 이미지 검사를 동시에 실행"
 docker run --rm --name "$id-unit" "$id:unit" >"$tmp/unit" 2>&1 &
 unit=$!
 
-for missing in CATALOG_ADDR USER_ADDR; do
-  other=USER_ADDR
-  [ "$missing" = CATALOG_ADDR ] || other=CATALOG_ADDR
-  if docker run --rm --name "$id-noaddr" -e "$other=none:50051" "$id:runtime" >"$tmp/noaddr" 2>&1; then fail "$missing 없이 실행됨"; fi
-  grep -qF "$missing is required" "$tmp/noaddr" || fail "$missing 안내 없음"
+addresses=(CATALOG_ADDR=productcatalog:50051 USER_ADDR=user:50051 CART_ADDR=cart:50051 ORDER_ADDR=order:50051)
+for missing in "${addresses[@]}"; do
+  others=()
+  for a in "${addresses[@]}"; do [ "$a" = "$missing" ] || others+=(-e "$a"); done
+  if docker run --rm --name "$id-noaddr" "${others[@]}" "$id:runtime" >"$tmp/noaddr" 2>&1; then fail "$missing 없이 실행됨"; fi
+  grep -qF "${missing%%=*} is required" "$tmp/noaddr" || fail "$missing 안내 없음"
 done
 
 docker network create "$net" >/dev/null
-docker run -d --name "$catalog" --network "$net" --network-alias productcatalog "$id:fakecatalog" >/dev/null
-docker run -d --name "$user" --network "$net" --network-alias user "$id:fakeuser" >/dev/null
+# fake <컨테이너> <서비스 이름> <실행 파일> [docker 옵션...]
+fake() { docker run -d --name "$1" --network "$net" --network-alias "$2" "${@:4}" "$id:fakes" "$3" >/dev/null; }
+fake "$catalog" productcatalog /fakecatalog
+fake "$user" user /fakeuser
+fake "$cart" cart /fakecart
+fake "$order" order /fakeorder -e CART_ADDR=cart:50051 -e CATALOG_ADDR=productcatalog:50051
 # 수집기 주소는 일부러 없는 곳으로 둔다. 그래도 정상 동작해야 한다.
 docker run -d --name "$web" --network "$net" -p 127.0.0.1::8080 --memory 64m --read-only --cap-drop ALL \
-  -e CATALOG_ADDR=productcatalog:50051 -e USER_ADDR=user:50051 -e OTEL_EXPORTER_OTLP_ENDPOINT=http://no-collector:4317 \
+  "${addresses[@]/#/--env=}" -e OTEL_EXPORTER_OTLP_ENDPOINT=http://no-collector:4317 \
   "$id:runtime" >/dev/null
 url="http://$(docker port "$web" 8080/tcp)"
 
@@ -100,11 +104,49 @@ expect 303 /signup '' "${form[@]}" "${proxy[@]}"
 expect 303 /logout '' -X POST -H "Cookie: $(sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' "$tmp/head")"
 grep -qi '^set-cookie: session=;' "$tmp/head" || fail "로그아웃 쿠키 삭제"
 
+# 비회원으로 담고 가입하면 합쳐지고, 주문하면 장바구니가 비워진다.
+cookie_of() { sed -n "s/^[Ss]et-[Cc]ookie: $1=\([^;]*\).*/\1/p" "$tmp/head"; }
+hidden() { sed -n "s/.*name=\"$1\" value=\"\([^\"]*\)\".*/\1/p" "$tmp/body"; }
+expect 200 /products/mug-white '장바구니에 담기'
+expect 303 /cart/items '' -d 'product_id=mug-white&quantity=2' "${proxy[@]}"
+grep -qi '^set-cookie: cart=.*HttpOnly; Secure; SameSite=Lax' "$tmp/head" || fail "장바구니 쿠키 속성"
+guest="$(cookie_of cart)"
+expect 200 /cart '24,000원' -H "Cookie: cart=$guest"
+expect 303 /checkout '' -H "Cookie: cart=$guest"
+grep -qi '^location: /login?next=%2Fcheckout' "$tmp/head" || fail "비로그인 주문은 로그인 화면으로"
+buyer="buyer-$$@test.invalid"
+expect 303 /signup '' --data-urlencode "email=$buyer" --data-urlencode "password=$password" -H "Cookie: cart=$guest" "${proxy[@]}"
+grep -qi '^set-cookie: cart=;' "$tmp/head" || fail "합친 뒤 장바구니 쿠키 삭제"
+session="$(cookie_of session)"
+buyer_cookie=(-H "Cookie: session=$session" "${proxy[@]}")
+expect 200 /cart '24,000원' "${buyer_cookie[@]}"
+expect 303 /cart/items/mug-white '' -d quantity=3 "${buyer_cookie[@]}"
+expect 200 /checkout '36,000원' "${buyer_cookie[@]}"
+order_form=(-d "idempotency_key=$(hidden idempotency_key)")
+expect 409 /orders '가격이나 장바구니가 바뀌었습니다' "${order_form[@]}" -d expected_total=1 "${buyer_cookie[@]}"
+docker stop -t 1 "$order" >/dev/null
+expect 503 /orders '주문이 접수되었는지' "${order_form[@]}" -d expected_total=36000 "${buyer_cookie[@]}"
+expect 200 /products '' "${buyer_cookie[@]}" -m 1
+docker start "$order" >/dev/null
+for _ in $(seq 50); do [ "$(curl -s -o /dev/null -w '%{http_code}' "${buyer_cookie[@]}" "$url/orders")" = 200 ] && break; sleep 0.2; done
+expect 303 /orders '' "${order_form[@]}" -d expected_total=36000 "${buyer_cookie[@]}"
+placed="$(sed -n 's/^[Ll]ocation: \([^[:space:]]*\).*/\1/p' "$tmp/head")"
+expect 303 /orders '' "${order_form[@]}" -d expected_total=36000 "${buyer_cookie[@]}"
+grep -qF "$placed" "$tmp/head" || fail "같은 키로 다른 주문이 생김"
+expect 200 "$placed" '주문 접수' "${buyer_cookie[@]}"
+expect 200 /orders "href=\"$placed\"" "${buyer_cookie[@]}"
+expect 200 /cart '장바구니가 비어 있습니다' "${buyer_cookie[@]}"
+expect 403 /orders '' "${order_form[@]}" "${buyer_cookie[@]}" -H 'Origin: https://evil.example'
+docker pause "$cart" >/dev/null
+expect 200 /products '' "${buyer_cookie[@]}" -m 1
+expect 503 /cart '요청 ID' "${buyer_cookie[@]}" -m 2
+docker unpause "$cart" >/dev/null
+
 # grep -q는 먼저 끝나 docker logs를 SIGPIPE로 실패시킬 수 있어 파일로 받는다.
 docker logs "$web" >"$tmp/log" 2>&1
 grep -qF '"version":"test-sha"' "$tmp/log" || fail "버전 기록"
 grep -qF '"trace_id":"' "$tmp/log" || fail "trace_id 로그"
-for secret in "$email" "shopper-$$" "$password" "$token" 203.0.113.77; do
+for secret in "$email" "shopper-$$" "$password" "$token" "$guest" "$session" "$buyer" 203.0.113.77; do
   if grep -qF -- "$secret" "$tmp/log"; then fail "로그에 개인정보나 비밀 값이 남음"; fi
 done
 

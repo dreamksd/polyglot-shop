@@ -3,6 +3,7 @@ package fakecatalog
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,11 @@ func (s *Server) SetDelay(d time.Duration) { s.mu.Lock(); s.delay = d; s.mu.Unlo
 
 // SetError는 이후 모든 요청을 err로 실패시킨다.
 func (s *Server) SetError(err error) { s.mu.Lock(); s.err = err; s.mu.Unlock() }
+
+// SetProducts는 파는 상품을 바꾼다.
+func (s *Server) SetProducts(p []*catalogv1.Product) { s.mu.Lock(); s.products = p; s.mu.Unlock() }
+
+func (s *Server) all() []*catalogv1.Product { s.mu.Lock(); defer s.mu.Unlock(); return s.products }
 
 // Calls는 지금까지 받은 요청 수다.
 func (s *Server) Calls() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls }
@@ -63,7 +69,7 @@ func (s *Server) ListProducts(ctx context.Context, r *catalogv1.ListProductsRequ
 		return nil, status.Error(codes.InvalidArgument, "invalid argument")
 	}
 	var found []*catalogv1.Product
-	for _, p := range s.products {
+	for _, p := range s.all() {
 		if strings.Contains(p.Name, r.Query) || strings.Contains(p.Description, r.Query) {
 			found = append(found, p)
 		}
@@ -81,12 +87,28 @@ func (s *Server) GetProduct(ctx context.Context, r *catalogv1.GetProductRequest)
 	if err := s.enter(ctx); err != nil {
 		return nil, err
 	}
-	for _, p := range s.products {
+	for _, p := range s.all() {
 		if p.Id == r.Id {
 			return p, nil
 		}
 	}
 	return nil, status.Error(codes.NotFound, "not found")
+}
+
+func (s *Server) BatchGetProducts(ctx context.Context, r *catalogv1.BatchGetProductsRequest) (*catalogv1.BatchGetProductsResponse, error) {
+	if err := s.enter(ctx); err != nil {
+		return nil, err
+	}
+	if len(r.Ids) > 100 {
+		return nil, status.Error(codes.InvalidArgument, "invalid argument")
+	}
+	res := &catalogv1.BatchGetProductsResponse{}
+	for _, p := range s.all() {
+		if slices.Contains(r.Ids, p.Id) {
+			res.Products = append(res.Products, p)
+		}
+	}
+	return res, nil
 }
 
 // Products는 초기 상품 12개를 id 오름차순으로 돌려준다.

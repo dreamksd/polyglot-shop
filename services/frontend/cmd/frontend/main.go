@@ -14,7 +14,11 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+
+	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
@@ -69,12 +73,12 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
-	catalogAddr, userAddr := os.Getenv("CATALOG_ADDR"), os.Getenv("USER_ADDR")
-	if catalogAddr == "" {
-		return errors.New("CATALOG_ADDR is required")
-	}
-	if userAddr == "" {
-		return errors.New("USER_ADDR is required")
+	// 하나라도 없으면 어떤 값이 빠졌는지 알리고 시작하지 않는다.
+	names := []string{"CATALOG_ADDR", "USER_ADDR", "CART_ADDR", "ORDER_ADDR"}
+	for _, name := range names {
+		if os.Getenv(name) == "" {
+			return errors.New(name + " is required")
+		}
 	}
 	p, err := port()
 	if err != nil {
@@ -84,17 +88,21 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	catalog, err := web.Dial(catalogAddr, providers)
-	if err != nil {
-		return err
+	conns := map[string]*grpc.ClientConn{}
+	for _, name := range names {
+		conn, err := web.Dial(os.Getenv(name), providers)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		conns[name] = conn
 	}
-	defer catalog.Close()
-	user, err := web.Dial(userAddr, providers)
-	if err != nil {
-		return err
-	}
-	defer user.Close()
-	handler, err := web.New(catalogv1.NewProductCatalogServiceClient(catalog), userv1.NewUserServiceClient(user), logger, providers)
+	handler, err := web.New(web.Services{
+		Catalog: catalogv1.NewProductCatalogServiceClient(conns["CATALOG_ADDR"]),
+		User:    userv1.NewUserServiceClient(conns["USER_ADDR"]),
+		Cart:    cartv1.NewCartServiceClient(conns["CART_ADDR"]),
+		Order:   orderv1.NewOrderServiceClient(conns["ORDER_ADDR"]),
+	}, logger, providers)
 	if err != nil {
 		return err
 	}
@@ -117,14 +125,14 @@ func run(logger *slog.Logger) error {
 	}
 	stop() // 두 번째 신호는 즉시 끝낸다.
 
-	// 처리 중인 요청 5초, 남은 추적 전송 3초. 합쳐서 10초 안에 끝난다.
-	drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 처리 중인 요청 7초(가장 긴 주문 생성이 6초), 남은 추적 전송 2초. 합쳐서 10초 안에 끝난다.
+	drain, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(drain); err != nil {
 		logger.Warn("requests cut off during shutdown", "error", err.Error())
 		srv.Close()
 	}
-	flush, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	flush, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := providers.Shutdown(flush); err != nil {
 		logger.Warn("telemetry not fully sent", "error", err.Error())

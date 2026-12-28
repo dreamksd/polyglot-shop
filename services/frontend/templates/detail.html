@@ -8,6 +8,12 @@
 <p class="price">{{won .PriceKrw}}</p>
 <p class="description">{{.Description}}</p>
 {{if .Category}}<dl><dt>분류</dt><dd>{{.Category}}</dd></dl>{{end}}
+<form class="add" method="post" action="/cart/items">
+<input type="hidden" name="product_id" value="{{.Id}}">
+<label for="quantity">수량</label>
+<input type="number" id="quantity" name="quantity" value="1" min="1" max="99" required inputmode="numeric" aria-label="{{.Name}} 수량">
+<button class="button" aria-label="{{.Name}} 장바구니에 담기">장바구니에 담기</button>
+</form>
 </div>
 </article>
 {{end}}

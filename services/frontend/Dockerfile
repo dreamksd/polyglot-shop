@@ -11,7 +11,7 @@ FROM base AS source
 COPY services/frontend/go.mod services/frontend/go.sum ./
 RUN go mod download
 COPY protos /src/protos
-RUN for name in catalog user; do \
+RUN for name in catalog user cart order; do \
       file=shop/$name/v1/$name.proto package=polyglot-shop/frontend/internal/genproto/${name}v1; \
       protoc -I /src/protos \
         --go_out=. --go_opt=module=polyglot-shop/frontend --go_opt=M$file=$package \
@@ -36,20 +36,12 @@ FROM source AS build
 ARG GIT_SHA=dev
 RUN go build -ldflags="-s -w -X main.version=${GIT_SHA}" -o /out/frontend ./cmd/frontend
 
-FROM source AS build-fakecatalog
-RUN go build -o /out/fakecatalog ./cmd/fakecatalog
+FROM source AS build-fakes
+RUN mkdir /out && go build -o /out/ ./cmd/fakecatalog ./cmd/fakeuser ./cmd/fakecart ./cmd/fakeorder
 
-FROM source AS build-fakeuser
-RUN go build -o /out/fakeuser ./cmd/fakeuser
-
-# 화면 확인용 가짜 catalog와 user. 배포하지 않는다.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS fakecatalog
-COPY --from=build-fakecatalog /out/fakecatalog /fakecatalog
-ENTRYPOINT ["/fakecatalog"]
-
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS fakeuser
-COPY --from=build-fakeuser /out/fakeuser /fakeuser
-ENTRYPOINT ["/fakeuser"]
+# 화면 확인용 가짜 catalog, user, cart, order. 배포하지 않는다. 실행할 때 /fakecatalog처럼 이름을 준다.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS fakes
+COPY --from=build-fakes /out/ /
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS runtime
 COPY --from=build /out/frontend /frontend

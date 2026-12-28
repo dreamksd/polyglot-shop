@@ -27,9 +27,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"polyglot-shop/frontend/internal/fakecart"
 	"polyglot-shop/frontend/internal/fakecatalog"
+	"polyglot-shop/frontend/internal/fakeorder"
 	"polyglot-shop/frontend/internal/fakeuser"
+	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
@@ -57,6 +61,10 @@ type env struct {
 	grpc    *grpc.Server
 	user    *fakeuser.Server
 	users   *grpc.Server
+	cart    *fakecart.Server
+	carts   *grpc.Server
+	order   *fakeorder.Server
+	orders  *grpc.Server
 	logs    *logBuffer
 	spans   *tracetest.SpanRecorder
 	metrics *sdkmetric.ManualReader
@@ -86,6 +94,16 @@ func serve(t *testing.T, addr string, register func(*grpc.Server)) (*grpc.Server
 	return s, l.Addr().String()
 }
 
+func dial(t *testing.T, addr string, p telemetry.Providers) *grpc.ClientConn {
+	t.Helper()
+	conn, err := web.Dial(addr, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
 func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 	t.Helper()
 	e := &env{t: t, catalog: fakecatalog.New(products), user: fakeuser.New(), logs: &logBuffer{}}
@@ -103,17 +121,20 @@ func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 			Propagator: propagation.TraceContext{},
 		}
 	}
-	conn, err := web.Dial(e.addr, providers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	userConn, err := web.Dial(userAddr, providers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { userConn.Close() })
-	h, err := web.New(catalogv1.NewProductCatalogServiceClient(conn), userv1.NewUserServiceClient(userConn), telemetry.NewLogger(e.logs, "frontend"), providers)
+	catalog := catalogv1.NewProductCatalogServiceClient(dial(t, e.addr, providers))
+	var cartAddr, orderAddr string
+	e.cart = fakecart.New()
+	e.carts, cartAddr = serve(t, "127.0.0.1:0", func(s *grpc.Server) { cartv1.RegisterCartServiceServer(s, e.cart) })
+	// 가짜 order는 화면의 추적과 지표에 섞이지 않게 따로 연결한다.
+	quiet := telemetry.Disabled()
+	e.order = fakeorder.New(cartv1.NewCartServiceClient(dial(t, cartAddr, quiet)), catalogv1.NewProductCatalogServiceClient(dial(t, e.addr, quiet)))
+	e.orders, orderAddr = serve(t, "127.0.0.1:0", func(s *grpc.Server) { orderv1.RegisterOrderServiceServer(s, e.order) })
+	h, err := web.New(web.Services{
+		Catalog: catalog,
+		User:    userv1.NewUserServiceClient(dial(t, userAddr, providers)),
+		Cart:    cartv1.NewCartServiceClient(dial(t, cartAddr, providers)),
+		Order:   orderv1.NewOrderServiceClient(dial(t, orderAddr, providers)),
+	}, telemetry.NewLogger(e.logs, "frontend"), providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +570,7 @@ func TestMetricCardinality(t *testing.T) {
 
 func TestPanicBecomes500(t *testing.T) {
 	t.Parallel()
-	h, err := web.New(nil, nil, slog.New(slog.DiscardHandler), telemetry.Disabled())
+	h, err := web.New(web.Services{}, slog.New(slog.DiscardHandler), telemetry.Disabled())
 	if err != nil {
 		t.Fatal(err)
 	}

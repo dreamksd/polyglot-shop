@@ -87,11 +87,12 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request, call authC
 	res, err := call(ctx, d.Email, password, stateOf(r.Context()).clientIP)
 	if err == nil {
 		setSession(w, r, res.GetSessionToken(), time.Unix(res.GetExpiresAtUnix(), 0))
+		// 합치지 못해도 로그인은 된다. 쿠키가 남아 있으므로 장바구니를 열 때 다시 합친다.
+		s.mergeCart(w, r, res.GetUser().GetId())
 		http.Redirect(w, r, d.Next, http.StatusSeeOther)
 		return
 	}
-	if errors.Is(r.Context().Err(), context.Canceled) {
-		w.WriteHeader(statusClientClosed)
+	if clientGone(w, r) {
 		return
 	}
 	code := http.StatusServiceUnavailable
@@ -109,7 +110,7 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request, call authC
 		code = http.StatusTooManyRequests
 		d.Error = "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."
 	default:
-		s.logUserError(r.Context(), "authentication request failed", err)
+		s.logCallError(r.Context(), "authentication request failed", err)
 		d.Error = "지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."
 		d.RequestID = requestID(r.Context())
 	}
@@ -124,11 +125,10 @@ func (s *server) logOut(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), logOutTimeout)
 		defer cancel()
 		if _, err := s.user.LogOut(ctx, &userv1.LogOutRequest{SessionToken: token}); err != nil {
-			if errors.Is(r.Context().Err(), context.Canceled) {
-				w.WriteHeader(statusClientClosed)
+			if clientGone(w, r) {
 				return
 			}
-			s.logUserError(r.Context(), "logout failed", err)
+			s.logCallError(r.Context(), "logout failed", err)
 			// 세션이 아직 살아 있을 수 있으므로 쿠키를 그대로 두고, 상단용 조회로 더 기다리게 하지 않는다.
 			stateOf(r.Context()).account = nil
 			s.message(w, r, http.StatusServiceUnavailable, messageData{

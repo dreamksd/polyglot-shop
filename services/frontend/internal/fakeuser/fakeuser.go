@@ -4,6 +4,7 @@ package fakeuser
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,13 @@ func (s *Server) Calls() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls 
 // ClientIP는 마지막 가입·로그인 요청에 실려 온 접속 주소다.
 func (s *Server) ClientIP() string { s.mu.Lock(); defer s.mu.Unlock(); return s.clientIP }
 
+// newID는 실제 서비스와 같은 UUID 모양의 값이다.
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
 func (s *Server) enter(ctx context.Context) error {
 	s.mu.Lock()
 	s.calls++
@@ -82,7 +90,7 @@ func (s *Server) SignUp(ctx context.Context, r *userv1.SignUpRequest) (*userv1.S
 	if _, ok := s.accounts[email]; ok {
 		return nil, status.Error(codes.AlreadyExists, "already exists")
 	}
-	u := &userv1.User{Id: rand.Text(), Email: email}
+	u := &userv1.User{Id: newID(), Email: email}
 	s.accounts[email] = account{u, r.Password}
 	return s.issue(u), nil
 }

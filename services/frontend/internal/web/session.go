@@ -27,7 +27,8 @@ const (
 
 // account는 화면 상단의 계정 영역이다. 빈 값이면 영역을 숨긴다.
 type account struct {
-	Known   bool // user가 답했거나 쿠키가 없어 로그인 여부를 안다.
+	Known   bool   // user가 답했거나 쿠키가 없어 로그인 여부를 안다.
+	UserID  string // Known인데 비어 있으면 비회원이다.
 	Email   string
 	expired bool // 쿠키의 세션이 더 이상 유효하지 않다.
 }
@@ -79,18 +80,18 @@ func (s *server) lookUp(ctx context.Context, token string) account {
 	u, err := s.user.GetSession(call, &userv1.GetSessionRequest{SessionToken: token})
 	switch status.Code(err) {
 	case codes.OK:
-		return account{Known: true, Email: u.GetEmail()}
+		return account{Known: true, UserID: u.GetId(), Email: u.GetEmail()}
 	case codes.Unauthenticated:
 		return account{Known: true, expired: true}
 	}
 	if ctx.Err() == nil {
-		s.logUserError(ctx, "session lookup failed", err)
+		s.logCallError(ctx, "session lookup failed", err)
 	}
 	return account{}
 }
 
-// logUserError는 코드만 남긴다. 오류 문구에 개인정보가 섞여 올 가능성을 없앤다.
-func (s *server) logUserError(ctx context.Context, msg string, err error) {
+// logCallError는 코드만 남긴다. 오류 문구에 개인정보나 장바구니 토큰이 섞여 올 가능성을 없앤다.
+func (s *server) logCallError(ctx context.Context, msg string, err error) {
 	s.log.ErrorContext(ctx, msg, "request_id", requestID(ctx), "code", status.Code(err).String())
 }
 
@@ -103,19 +104,25 @@ func sessionToken(r *http.Request) string {
 }
 
 func setSession(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
-	c := newCookie(r)
-	c.Value, c.Expires = token, expires
+	setCookie(w, r, sessionCookie, token, expires)
+}
+
+func clearSession(w http.ResponseWriter, r *http.Request) { clearCookie(w, r, sessionCookie) }
+
+func setCookie(w http.ResponseWriter, r *http.Request, name, value string, expires time.Time) {
+	c := newCookie(r, name)
+	c.Value, c.Expires = value, expires
 	http.SetCookie(w, c)
 }
 
-func clearSession(w http.ResponseWriter, r *http.Request) {
-	c := newCookie(r)
+func clearCookie(w http.ResponseWriter, r *http.Request, name string) {
+	c := newCookie(r, name)
 	c.MaxAge = -1
 	http.SetCookie(w, c)
 }
 
-func newCookie(r *http.Request) *http.Cookie {
-	return &http.Cookie{Name: sessionCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+func newCookie(r *http.Request, name string) *http.Cookie {
+	return &http.Cookie{Name: name, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: r.Header.Get("X-Forwarded-Proto") == "https"}
 }
 

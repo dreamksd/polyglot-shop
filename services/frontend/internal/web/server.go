@@ -1,4 +1,4 @@
-// Package web은 상품과 회원 화면을 제공하는 HTTP 처리기다.
+// Package web은 상품, 회원, 장바구니, 주문 화면을 제공하는 HTTP 처리기다.
 package web
 
 import (
@@ -21,7 +21,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	frontend "polyglot-shop/frontend"
+	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
+	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 )
@@ -35,9 +37,19 @@ const (
 	statusClientClosed = 499
 )
 
+// Services는 화면이 부르는 뒤 서비스다.
+type Services struct {
+	Catalog catalogv1.ProductCatalogServiceClient
+	User    userv1.UserServiceClient
+	Cart    cartv1.CartServiceClient
+	Order   orderv1.OrderServiceClient
+}
+
 type server struct {
 	catalog   catalogv1.ProductCatalogServiceClient
 	user      userv1.UserServiceClient
+	cart      cartv1.CartServiceClient
+	order     orderv1.OrderServiceClient
 	log       *slog.Logger
 	templates map[string]*template.Template
 }
@@ -66,14 +78,20 @@ type messageData struct {
 	RequestID     string
 	RetryURL      string // 다시 열 주소
 	RetryPost     string // 다시 POST로 보낼 주소
+	RetryFields   []field
+	// 이어서 볼 화면
+	LinkURL, LinkText string
 }
 
+type field struct{ Name, Value string }
+
 // New는 전체 HTTP 처리기를 만든다.
-func New(catalog catalogv1.ProductCatalogServiceClient, user userv1.UserServiceClient, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
-	s := &server{catalog: catalog, user: user, log: logger, templates: map[string]*template.Template{}}
-	for _, name := range []string{"list", "detail", "message", "auth"} {
+func New(svc Services, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
+	s := &server{catalog: svc.Catalog, user: svc.User, cart: svc.Cart, order: svc.Order,
+		log: logger, templates: map[string]*template.Template{}}
+	for _, name := range []string{"list", "detail", "message", "auth", "cart", "checkout", "orders", "order"} {
 		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won}).
-			ParseFS(frontend.Assets, "templates/base.html", "templates/"+name+".html")
+			ParseFS(frontend.Assets, "templates/base.html", "templates/lines.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -97,11 +115,18 @@ func New(catalog catalogv1.ProductCatalogServiceClient, user userv1.UserServiceC
 	mux.HandleFunc("GET /login", s.authForm)
 	mux.HandleFunc("POST /login", s.logIn)
 	mux.HandleFunc("POST /logout", s.logOut)
+	mux.HandleFunc("GET /cart", private(s.cartPage))
+	mux.HandleFunc("POST /cart/items", private(s.addItem))
+	mux.HandleFunc("POST /cart/items/{id}", private(s.setQuantity))
+	mux.HandleFunc("GET /checkout", private(s.checkoutPage))
+	mux.HandleFunc("POST /orders", private(s.createOrder))
+	mux.HandleFunc("GET /orders", private(s.ordersPage))
+	mux.HandleFunc("GET /orders/{id}", private(s.orderPage))
 	mux.Handle("GET /static/", static)
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/", s.fallback)
 
-	// 다른 출처의 POST는 user를 부르기 전에 막는다.
+	// 다른 출처의 POST는 뒤 서비스를 부르기 전에 막는다.
 	csrf := http.NewCrossOriginProtection()
 	csrf.SetDenyHandler(http.HandlerFunc(s.crossOrigin))
 	return s.middleware(csrf.Handler(s.withAccount(mux)), p), nil
@@ -121,7 +146,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	res, err := s.fetch(ctx, query, current)
 	if err == nil {
 		// 마지막 쪽을 넘어가면 마지막 쪽을 보여준다.
-		if last := pageCount(res.GetTotal()); current > last {
+		if last := pageCount(res.GetTotal(), pageSize); current > last {
 			current = last
 			if res.GetTotal() > 0 {
 				res, err = s.fetch(ctx, query, current)
@@ -133,7 +158,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := listData{Products: res.GetProducts(), Total: int(res.GetTotal()), Page: current, Pages: pageCount(res.GetTotal())}
+	data := listData{Products: res.GetProducts(), Total: int(res.GetTotal()), Page: current, Pages: pageCount(res.GetTotal(), pageSize)}
 	if current > 1 {
 		data.PrevURL = listURL(query, current-1)
 	}
@@ -154,8 +179,7 @@ func (s *server) fetch(ctx context.Context, query string, page int) (*catalogv1.
 
 func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	// 저장될 수 없는 id는 상품 서비스에 묻지 않는다.
-	if len(id) > maxIDBytes || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) {
+	if !validProductID(id) {
 		s.productNotFound(w, r)
 		return
 	}
@@ -170,6 +194,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.catalogError(w, r, err)
 	}
+}
+
+// validProductID가 거르는 값은 저장될 수 없으므로 뒤 서비스에 묻지 않는다.
+func validProductID(id string) bool {
+	return id != "" && len(id) <= maxIDBytes && utf8.ValidString(id) &&
+		!strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
 func (s *server) productNotFound(w http.ResponseWriter, r *http.Request) {
@@ -195,8 +225,7 @@ func (s *server) pageNotFound(w http.ResponseWriter, r *http.Request) {
 // catalogError는 자세한 원인은 로그에만 남기고 화면에는 요청 ID를 보여준다.
 func (s *server) catalogError(w http.ResponseWriter, r *http.Request, err error) {
 	id := requestID(r.Context())
-	if errors.Is(r.Context().Err(), context.Canceled) {
-		w.WriteHeader(statusClientClosed)
+	if clientGone(w, r) {
 		return
 	}
 	s.log.ErrorContext(r.Context(), "catalog request failed",
@@ -204,7 +233,27 @@ func (s *server) catalogError(w http.ResponseWriter, r *http.Request, err error)
 	s.message(w, r, http.StatusServiceUnavailable, messageData{
 		Heading:   "상품 정보를 불러오지 못했습니다",
 		Text:      "잠시 후 다시 시도해 주세요. 계속 같은 화면이 나오면 아래 요청 ID를 알려 주세요.",
-		RequestID: id, RetryURL: r.URL.RequestURI()})
+		RequestID: id, RetryURL: retryURL(r)})
+}
+
+// retryURL은 실패한 화면을 다시 여는 주소다. POST는 링크로 다시 보낼 수 없으므로 그 앞의 화면을 돌려준다.
+func retryURL(r *http.Request) string {
+	switch {
+	case r.Method != http.MethodPost:
+		return r.URL.RequestURI()
+	case r.URL.Path == "/orders":
+		return "/checkout"
+	}
+	return "/cart"
+}
+
+// clientGone은 요청자가 이미 연결을 끊었으면 응답을 마치고 true를 돌려준다.
+func clientGone(w http.ResponseWriter, r *http.Request) bool {
+	if !errors.Is(r.Context().Err(), context.Canceled) {
+		return false
+	}
+	w.WriteHeader(statusClientClosed)
+	return true
 }
 
 func (s *server) message(w http.ResponseWriter, r *http.Request, code int, d messageData) {
@@ -259,7 +308,7 @@ func parsePage(v string) int {
 	return min(n, math.MaxInt32/pageSize)
 }
 
-func pageCount(total int32) int { return max(1, (int(total)+pageSize-1)/pageSize) }
+func pageCount(total int32, size int) int { return max(1, (int(total)+size-1)/size) }
 
 func listURL(query string, page int) string {
 	v := url.Values{"page": {strconv.Itoa(page)}}

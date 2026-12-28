@@ -1,0 +1,9 @@
+{{define "lines"}}
+<ul class="lines">
+{{range .}}<li>
+{{if .ImagePath}}<span class="thumb"><img src="{{.ImagePath}}" alt="" width="72" height="72"></span>{{end}}
+<div class="what"><p class="name">{{.Name}}</p><p class="unit">{{won .Price}} × {{.Quantity}}개</p></div>
+<p class="price">{{won .Subtotal}}</p>
+</li>
+{{end}}</ul>
+{{end}}

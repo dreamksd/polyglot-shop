@@ -1,0 +1,17 @@
+{{define "content"}}
+{{- with .Data}}
+<p class="back"><a href="/orders">주문 내역</a></p>
+<div class="heading"><h1>{{$.Title}}</h1></div>
+<div class="purchase">
+<dl class="facts">
+<dt>상태</dt><dd class="status">{{.Status}}</dd>
+<dt>주문 시각</dt><dd><time datetime="{{.Machine}}">{{.Placed}}</time></dd>
+<dt>주문 번호</dt><dd><code>{{.ID}}</code></dd>
+</dl>
+{{template "lines" .Lines}}
+<div class="sum">
+<dl><dt>합계</dt><dd class="price">{{won .Total}}</dd></dl>
+</div>
+</div>
+{{end}}
+{{- end}}

@@ -1,0 +1,45 @@
+{{define "content"}}
+{{- with .Data}}
+<div class="heading">
+<h1>{{$.Title}}</h1>
+{{if .Lines}}<p>{{len .Lines}}종</p>{{end}}
+</div>
+{{if .Lines}}
+<div class="purchase">
+<ul class="lines">
+{{range .Lines}}<li data-product-id="{{.ID}}">
+<span class="thumb">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="" width="72" height="72">{{end}}</span>
+<div class="what">
+{{if .Unsold}}<p class="name">{{.Name}}</p>
+<p class="unit"><code>{{.ID}}</code> {{.Quantity}}개</p>
+{{else}}<p class="name"><a href="{{.URL}}">{{.Name}}</a></p>
+<p class="unit">{{won .Price}}</p>
+{{end}}</div>
+<div class="change">
+{{if not .Unsold}}<form method="post" action="{{.Action}}">
+<input type="number" name="quantity" value="{{.Quantity}}" min="1" max="99" required inputmode="numeric" aria-label="{{.Name}} 수량">
+<button aria-label="{{.Name}} 수량 변경">변경</button>
+</form>{{end}}
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="quantity" value="0">
+<button class="plain" aria-label="{{.Name}}{{if .Unsold}} {{.ID}}{{end}} 빼기">빼기</button>
+</form>
+</div>
+<p class="price">{{if .Unsold}}주문 불가{{else}}{{won .Subtotal}}{{end}}</p>
+</li>
+{{end}}</ul>
+<div class="sum">
+<dl><dt>합계</dt><dd class="price">{{won .Total}}</dd></dl>
+{{if .Unsold}}<p class="error" id="blocked">판매하지 않는 상품을 빼면 주문할 수 있습니다.</p>
+<button class="button" disabled aria-describedby="blocked">주문하기</button>
+{{else}}<a class="button" href="/checkout">주문하기</a>{{end}}
+</div>
+</div>
+{{else}}
+<div class="message">
+<p class="lead">장바구니가 비어 있습니다.</p>
+<p><a class="button" href="/products">전체 상품 보기</a></p>
+</div>
+{{end}}
+{{end}}
+{{- end}}
