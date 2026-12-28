@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>cart</AssemblyName>
+    <RootNamespace>PolyglotShop.Carts</RootNamespace>
+    <!-- 상한 160MB를 헬스체크 프로세스와 나눠 쓴다. 코어마다 힙을 두는 서버 GC를 끄고 힙을 64MB로 묶는다. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <!-- 미리 컴파일해 첫 요청과 자주 실행되는 헬스체크의 시간을 줄인다. -->
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="67108864" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.37.1" />
+    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.85.0" />
+    <PackageReference Include="Grpc.HealthCheck" Version="2.85.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
+    <PackageReference Include="OpenTelemetry" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+    <PackageReference Include="StackExchange.Redis" Version="3.6.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 클라이언트 코드는 테스트가 쓴다. -->
+    <Protobuf Include="../../../protos/shop/cart/v1/cart.proto" ProtoRoot="../../../protos" GrpcServices="Both" />
+  </ItemGroup>
+</Project>
