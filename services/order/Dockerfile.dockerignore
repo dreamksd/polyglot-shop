@@ -1,0 +1,8 @@
+*
+!protos/shop/order
+!protos/shop/cart
+!protos/shop/catalog
+!services/order
+services/order/target
+services/order/test.sh
+services/order/Dockerfile*

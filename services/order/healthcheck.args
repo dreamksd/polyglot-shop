@@ -1,0 +1,8 @@
+# 서비스와 같은 컨테이너에서 자주 실행되므로 작고 빠르게 뜨게 한다.
+-Xmx16m
+-XX:+UseSerialGC
+-XX:TieredStopAtLevel=1
+-XX:-UsePerfData
+-cp /app/order.jar
+shop.order.Main
+healthcheck
