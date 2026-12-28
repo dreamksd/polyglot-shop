@@ -33,3 +33,15 @@ services:
       context: .
       dockerfile: services/user/Dockerfile
       args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  cart:
+    build:
+      context: .
+      dockerfile: services/cart/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  order:
+    build:
+      context: .
+      dockerfile: services/order/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }

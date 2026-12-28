@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 모니터링 전체 확인. 개발 구성(deploy/dev.sh)에서 실행하고, 꺼져 있으면 켠다.
 # 알림은 실제 Discord 대신 가짜 수신 서버로 보낸다. 2분 지속 기준을 그대로 기다리므로 4분쯤 걸린다.
-# 끝나면 Grafana와 productcatalog를 원래 설정으로 되돌리고 개발 구성은 켜 둔다.
+# 끝나면 Grafana, productcatalog, redis를 원래 설정으로 되돌리고 개발 구성은 켜 둔다.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -18,6 +18,7 @@ tmp=$(mktemp -d)
 [[ -n $(docker ps -q --filter "name=^$project-grafana-1$") ]] || deploy/dev.sh up
 
 export FRONTEND_IMAGE=$project/frontend:dev PRODUCTCATALOG_IMAGE=$project/productcatalog:dev USER_IMAGE=$project/user:dev
+export CART_IMAGE=$project/cart:dev ORDER_IMAGE=$project/order:dev
 if [[ -x deploy/config-hash.sh ]]; then
   while IFS= read -r line; do export "${line?}"; done < <(deploy/config-hash.sh .)
 fi
@@ -30,7 +31,7 @@ start_grafana() { compose up -d --no-deps --no-build --wait --wait-timeout 90 gr
 cleanup() {
   status=$?
   trap - EXIT
-  compose start productcatalog >/dev/null 2>&1 || true
+  compose start productcatalog redis >/dev/null 2>&1 || true
   # 일부러 낸 반복 재시작은 15분 동안 조회에 남는다. 되돌린 뒤 실제 Discord로 가지 않게 막는다.
   silence_tests || status=1
   # .env의 웹훅 설정으로 되돌린다.
@@ -117,7 +118,7 @@ count() { python3 -c 'import json, sys; print(len(json.load(sys.stdin)["data"]["
 prom_count() { [[ $(prom "$1" | count) == "$2" ]]; }
 
 wait_for 60 "모니터링 대상이 모두 정상이 아님" \
-  prom_count '(probe_success or pg_up or up{job=~"probe|postgres|monitoring"}) == 1' 11
+  prom_count '(probe_success or pg_up or up{job=~"probe|postgres|monitoring"}) == 1' 14
 
 request_id=$(curl -sS -m 10 -D - -o /dev/null "$shop/products" | tr -d '\r' | sed -n 's/^x-request-id: //Ip')
 [[ $request_id =~ ^[0-9a-f]{32}$ ]] || fail "응답에 X-Request-ID가 없음"
@@ -152,9 +153,14 @@ PY
 wait_for 40 "trace_id로 두 서비스의 로그를 찾지 못함" logs_ready
 ok "같은 trace_id로 두 서비스의 로그 조회, 라벨은 service와 level뿐"
 
+redis_metrics='count({job="redis", service="redis", __name__=~"redis_(up|memory_used_bytes|memory_max_bytes|evicted_keys_total|commands_processed_total)"})'
+redis_ready() { [[ $(prom "$redis_metrics" | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["result"][0]["value"][1])') == 5 ]]; }
+wait_for 40 "Redis 지표가 모이지 않음" redis_ready
+ok "Redis의 상태, 메모리, 제거된 키 수, 명령 수 수집"
+
 echo "== 장애 알림 (2분 지속 기준을 기다리는 동안 다른 항목도 확인)"
 stopped=$SECONDS stopped_at=$(date +%s)
-compose stop productcatalog >/dev/null 2>&1
+compose stop productcatalog redis >/dev/null 2>&1
 
 # run_test_container <이름> <셸 명령>: 이 프로젝트의 서비스처럼 보이는 컨테이너를 새로 만든다.
 run_test_container() {
@@ -281,12 +287,22 @@ elapsed=$((SECONDS - stopped))
 ((elapsed >= 120)) || fail "2분이 되기 전에 알림이 옴: ${elapsed}초"
 received firing "$down" | sed 's/^/  | /'
 ok "productcatalog를 멈추고 ${elapsed}초 뒤 중단 알림 도착"
+# Redis가 없으면 cart도 요청을 처리하지 못하므로 함께 알려야 한다.
+for name in redis cart; do
+  wait_for $((240 - (SECONDS - stopped))) "중단 알림이 오지 않음: $name" received firing "서비스 중단: $name"
+done
+ok "함께 멈춘 Redis와 그 영향을 받은 cart도 중단 알림 도착"
 
 restarted=$SECONDS restarted_at=$(date +%s)
-compose start productcatalog >/dev/null 2>&1
+compose start productcatalog redis >/dev/null 2>&1
 wait_for 180 "해소 알림이 오지 않음" received resolved "$down" "$restarted_at"
 received resolved "$down" "$restarted_at" | sed 's/^/  | /'
 ok "다시 켜고 $((SECONDS - restarted))초 뒤 해소 알림 도착"
+# 되돌린 Grafana가 실제 Discord로 해소를 알리지 않도록 모두 풀릴 때까지 기다린다.
+for name in redis cart; do
+  wait_for $((180 - (SECONDS - restarted))) "해소 알림이 오지 않음: $name" received resolved "서비스 중단: $name" "$restarted_at"
+done
+ok "Redis와 cart도 재시작 없이 해소"
 
 # 새로 만든 지 1분 넘게 지나 규칙이 여러 번 판단한 뒤에도 알림이 없어야 한다.
 ! received firing "$restarting: $recreated" >/dev/null || fail "새로 만든 컨테이너로 반복 재시작 알림이 옴"
