@@ -397,11 +397,14 @@ secret_value 비밀번호 "$secret"
 secret_value "세션 토큰" "$(<"$tmp/signup.token")"
 secret_value "다른 회원의 세션 토큰" "$(<"$tmp/other.token")"
 secret_value "장바구니 토큰" "$(<"$tmp/guest.token")"
-for name in guest-add guest-add-{2,3,4} guest-cart; do traced "$name" 'frontend>cart,frontend>productcatalog,!user,!order'; done
+for name in guest-add guest-add-{2,3,4}; do traced "$name" 'frontend>cart,frontend>productcatalog,!user,!order'; done
 for name in guest-{checkout,order,orders} cross-{add,guest,set,order}-{0,1}; do traced "$name" frontend; done
 traced signup 'frontend>user,frontend>cart,!order'
 for name in quantity remove; do traced "$name" 'frontend>user,frontend>cart,!order'; done
-for name in member-cart changed-cart checkout; do traced "$name" 'frontend>user,frontend>cart,frontend>productcatalog,!order'; done
+traced checkout 'frontend>user,frontend>cart,frontend>productcatalog,!order'
+# 장바구니 화면은 추천도 부른다.
+traced guest-cart 'frontend>cart,frontend>productcatalog,frontend>recommendation>productcatalog,!user,!order'
+for name in member-cart changed-cart; do traced "$name" 'frontend>user,frontend>cart,frontend>productcatalog,frontend>recommendation>productcatalog,!order'; done
 traced order 'frontend>user,frontend>order,frontend>order>cart,frontend>order>productcatalog'
 traced replay 'frontend>user,frontend>order,!cart,!productcatalog'
 traced tampered 'frontend>user,frontend>order,frontend>cart,frontend>order>cart,frontend>productcatalog,frontend>order>productcatalog'

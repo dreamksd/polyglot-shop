@@ -90,15 +90,19 @@ for r in json.load(open(sys.argv[1]))["trace"]["resourceSpans"]:
     for scope in r["scopeSpans"]:
         for s in scope["spans"]:
             spans[s["spanId"]] = (service, s)
-db = next(s for service, s in spans.values()
-          if service == "productcatalog" and any(a["key"] == "db.query.text" for a in s.get("attributes", [])))
-chain, span = ["DB 조회"], db
-while span.get("parentSpanId") in spans:
-    service, span = spans[span["parentSpanId"]]
-    if chain[-1] != service:
-        chain.append(service)
-assert not span.get("parentSpanId"), "최상위 span이 없음"
-assert chain == ["DB 조회", "productcatalog", "frontend"], chain
+chains = []
+for service, span in spans.values():
+    if service != "productcatalog" or not any(a["key"] == "db.query.text" for a in span.get("attributes", [])):
+        continue
+    chain = ["DB 조회"]
+    while span.get("parentSpanId") in spans:
+        service, span = spans[span["parentSpanId"]]
+        if chain[-1] != service:
+            chain.append(service)
+    assert not span.get("parentSpanId"), "최상위 span이 없음"
+    chains.append(chain)
+# 추천도 productcatalog를 부르므로 DB 조회가 여러 개다.
+assert ["DB 조회", "productcatalog", "frontend"] in chains, chains
 PY
 }
 logs_linked() {
@@ -106,7 +110,7 @@ logs_linked() {
     --data-urlencode "query={service=~\".+\"} | json | trace_id=\"$trace_id\"" >"$tmp/logs" && python3 - "$tmp/logs" <<'PY'
 import json, sys
 services = {r["stream"]["service"] for r in json.load(open(sys.argv[1]))["data"]["result"]}
-assert services == {"frontend", "productcatalog"}, services
+assert services == {"frontend", "productcatalog", "recommendation"}, services
 PY
 }
 # wait_for <설명> <명령>. 수집에는 몇 초가 걸리므로 두 확인을 합쳐 최대 40초 기다린다.
@@ -119,6 +123,6 @@ wait_for() {
 }
 wait_for "추적이 frontend부터 DB까지 이어지지 않음" trace_linked
 ok "추적: frontend → productcatalog → DB 조회"
-wait_for "같은 trace_id로 두 서비스의 로그를 찾지 못함" logs_linked
-ok "로그: 같은 trace_id로 frontend와 productcatalog"
+wait_for "같은 trace_id로 부른 서비스의 로그를 찾지 못함" logs_linked
+ok "로그: 같은 trace_id로 frontend, productcatalog, recommendation"
 echo "모든 확인 통과 (${SECONDS}초, trace_id $trace_id)"

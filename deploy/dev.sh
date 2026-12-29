@@ -7,6 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 project=polyglot-shop-dev
 export FRONTEND_IMAGE=$project/frontend:dev PRODUCTCATALOG_IMAGE=$project/productcatalog:dev USER_IMAGE=$project/user:dev
 export CART_IMAGE=$project/cart:dev ORDER_IMAGE=$project/order:dev
+export RECOMMENDATION_IMAGE=$project/recommendation:dev LOADGENERATOR_IMAGE=$project/loadgenerator:dev
 
 files=(-f deploy/compose.yaml)
 [[ ! -f observability/compose.yaml ]] || files+=(-f observability/compose.yaml)
@@ -38,7 +39,7 @@ case "${1:-}" in
     hashes=$(deploy/config-hash.sh .)
     while IFS= read -r line; do export "${line?}"; done <<<"$hashes"
     # 메모리를 아끼려고 한 번에 하나씩 빌드한다.
-    for service in productcatalog user cart order frontend; do compose build "$service"; done
+    for service in productcatalog user cart order recommendation loadgenerator frontend; do compose build "$service"; done
     if ! compose up -d --no-build --remove-orphans --wait --wait-timeout 180; then
       compose ps -a
       echo "시작 실패. 로그: docker logs $project-<서비스>-1" >&2

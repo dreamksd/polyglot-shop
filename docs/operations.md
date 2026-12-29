@@ -39,6 +39,8 @@ GHCR은 처음 올린 이미지를 비공개로 만들 수 있다. 서버는 로
 - **해결:** GitHub 프로필 → Packages → `polyglot-shop/<서비스>` → Package settings → Change visibility → **Public**. 서버는 다음 주기에 스스로 배포하고, 지연 알림을 보냈다면 "새 버전 받기 정상화"도 보낸다.
 - **확인:** `docker logout ghcr.io` 후 `docker manifest inspect <release.env의 이미지 주소>`가 성공해야 한다.
 
+`loadgenerator`는 배포에 쓰이지 않아 비공개여도 배포는 성공한다. 대신 아래 `load.sh`가 "loadgenerator 이미지를 받지 못함"으로 멈춘다.
+
 공개로 바꾼 패키지는 다시 비공개로 바꿀 수 없다. 새 서비스를 추가할 때도 같은 일을 한다.
 
 ### 3. 서버
@@ -207,6 +209,32 @@ docker exec polyglot-shop-postgres-1 createdb -U postgres -O order order_db   # 
 ```
 
 복원하려면 폴더째 서버의 `backups/`에 같은 이름으로 넣는다. 파일이 바뀌었거나 빠졌으면 시작하기 전에 거부한다. 7일이 지난 이름이면 다음 백업 때 지워지므로 바로 복원한다.
+
+## 가상 트래픽
+
+실제 사용자처럼 둘러보고, 가입하고, 주문하는 컨테이너를 잠시 실행한다. 배포로는 실행되지 않는다.
+
+```bash
+~/polyglot-shop-deploy/live/deploy/load.sh prod run     # 사용자 10명으로 5분. Ctrl+C로 멈춘다.
+~/polyglot-shop-deploy/live/deploy/load.sh prod stop    # 다른 터미널에서 멈춘다.
+~/polyglot-shop-deploy/live/deploy/load.sh prod clean   # 앞선 실행이 남긴 데이터를 지운다.
+LOAD_USERS=30 LOAD_DURATION_SECONDS=600 ~/polyglot-shop-deploy/live/deploy/load.sh prod run
+```
+
+개발 환경은 저장소에서 `deploy/load.sh dev run`이다.
+
+| 환경 변수 | 기본값 | 내용 |
+|---|---|---|
+| `LOAD_USERS` | 10 (1~100) | 동시 사용자 |
+| `LOAD_MEMBERS` | 3 (0~10) | 그중 가입해 주문하는 사용자. 가입 제한(IP마다 1시간 30회)에 세어진다. |
+| `LOAD_DURATION_SECONDS` | 300 (10~3600) | 실행 시간(초) |
+
+- 끝나면 요청 수, 실패율, 응답 시간, 주문 수가 JSON 한 줄로 나온다. 실패율이 1%를 넘으면 종료 코드가 1이다.
+- 서버의 여유 메모리가 700MB보다 적으면 실행하지 않는다. 한 번에 하나만 실행된다.
+- 끝나거나 중단되면 만든 회원, 주문, 장바구니를 지우고 수를 알려 준다. 이메일이 정확히 `load-<실행 ID>-<번호>@test.invalid`인 회원만 대상이다. 터미널이 강제로 끝났다면 가상 트래픽은 정해진 시간까지 계속되므로 `stop`을 실행한다.
+- 정상으로 끝나면 비회원 장바구니도 스스로 비운다. 강제로 끝나 남은 비회원 장바구니는 실제 손님의 것과 구분할 수 없어 지우지 않고, 만료되면 사라진다.
+- 실행 중에 새 버전이 배포되어도 배포와 가상 트래픽 모두 계속된다. 서비스가 바뀌는 동안의 실패는 결과에 포함된다.
+- 대시보드의 요청 수와 주문 수에도 포함된다. 로그는 Loki에서 `{service="loadgenerator"}`로 본다.
 
 ## 비밀 값 교체
 

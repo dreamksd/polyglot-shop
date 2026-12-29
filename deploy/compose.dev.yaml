@@ -45,3 +45,15 @@ services:
       context: .
       dockerfile: services/order/Dockerfile
       args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  recommendation:
+    build:
+      context: .
+      dockerfile: services/recommendation/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }
+
+  loadgenerator:
+    build:
+      context: .
+      dockerfile: services/loadgenerator/Dockerfile
+      args: { GIT_SHA: "${GIT_SHA:-dev}" }

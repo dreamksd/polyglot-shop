@@ -55,6 +55,7 @@ jobs:
           persist-credentials: false
       - run: deploy/server/test_deploy.sh
       - run: deploy/server/test_backup.sh
+      - run: deploy/test_load.sh
       - run: .github/scripts/test.sh
 
   services:

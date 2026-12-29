@@ -48,6 +48,11 @@ services:
       <<: *otel
       OTEL_SERVICE_NAME: order
 
+  recommendation:
+    environment:
+      <<: *otel
+      OTEL_SERVICE_NAME: recommendation
+
   # 도커 소켓은 이 컨테이너만 가진다. 컨테이너 목록, 상태, 로그, 네트워크 조회만 통과시킨다.
   # 상태 조회에는 다른 컨테이너의 환경 변수도 들어 있으므로 Alloy만 접속하게 한다.
   docker-socket-proxy:
