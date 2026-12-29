@@ -1,0 +1,6 @@
+# 바꾼 뒤 Dockerfile 위쪽의 명령으로 requirements*.txt를 다시 만든다.
+grpcio==1.86.1
+grpcio-health-checking==1.86.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.2
+opentelemetry-sdk==1.46.2
+protobuf==7.37.1

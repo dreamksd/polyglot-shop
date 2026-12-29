@@ -1,0 +1,5 @@
+*
+!protos
+!services/recommendation
+**/__pycache__
+services/recommendation/test.sh
