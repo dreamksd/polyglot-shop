@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>부하 테스트</title>
+<style>
+:root{color-scheme:light;--page:#f5f6f7;--surface:#fff;--ink:#191919;--sub:#5f6368;--line:#e1e4e8;--one:#257de0;--two:#f47230;
+--action:#1f66ba;--stop:#b3261e;--good:#0b6e1c;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#101112;--surface:#191919;--ink:#efefef;--sub:#a3a7ab;--line:#33363a;
+--one:#338ced;--two:#e76624;--action:#2a72c8;--stop:#c0392f;--good:#5cc96d;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,"Noto Sans KR","Malgun Gothic",sans-serif}
+main{max-width:1040px;margin:auto;padding:24px 16px 48px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 16px}
+h1{font-size:24px;margin:0}h2{font-size:17px;margin:32px 0 10px}
+.sub{color:var(--sub);font-size:13px}a{color:var(--action)}
+@media(prefers-color-scheme:dark){a{color:#7db7f5}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px}
+fieldset{border:0;padding:0;margin:0 0 18px;min-width:0}legend{font-weight:600;padding:0;margin-bottom:8px}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.choices label{position:relative;border:1px solid var(--line);border-radius:6px;padding:10px 12px;cursor:pointer}
+.choices input[type=radio]{position:absolute;opacity:0}
+.choices label:has(:checked){border-color:var(--one);box-shadow:inset 0 0 0 1px var(--one)}
+.choices label:has(:focus-visible){outline:2px solid var(--one);outline-offset:2px}
+.choices b{display:block}
+input[type=number],input[type=password]{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--sub);border-radius:6px;padding:8px 10px}
+input[type=number]{width:84px;padding:2px 6px}input[type=password]{width:220px;max-width:100%}
+.go{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.go label{display:grid;gap:4px;font-weight:600}
+button{font:inherit;font-weight:600;color:#fff;background:var(--action);border:0;border-radius:6px;padding:9px 20px;cursor:pointer}
+button.stop{background:var(--stop)}button:disabled{opacity:.45;cursor:default}
+:disabled{cursor:default}fieldset:disabled{opacity:.55}
+#say{margin:12px 0 0;color:var(--bad);overflow-wrap:anywhere}#say:empty{display:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+.tiles div{border-left:2px solid var(--line);padding-left:10px}.tiles b{display:block;font-size:24px;line-height:1.3}
+progress{width:100%;height:6px;accent-color:var(--one)}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px}
+figure{margin:0;position:relative}figcaption{font-weight:600;display:flex;justify-content:space-between;flex-wrap:wrap}
+.key{font-weight:400;font-size:13px;color:var(--sub)}.key i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin:0 5px 0 10px}
+svg{display:block;width:100%;touch-action:pan-y}svg text{fill:var(--sub);font-size:11px}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:13px;white-space:nowrap;display:none}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 10px;border-top:1px solid var(--line);white-space:nowrap}th{border:0;color:var(--sub);font-size:13px;font-weight:500}
+th:first-child,td:first-child,th:last-child,td:last-child{text-align:left}
+details{margin-top:12px}summary{cursor:pointer}details .scroll{max-height:260px;overflow:auto}
+</style></head><body><main>
+<header><h1>부하 테스트</h1><a id="grafana" target="_blank" rel="noopener">Grafana 쇼핑 현황 열기</a></header>
+<p class="sub">가상 손님이 운영 쇼핑몰을 실제처럼 둘러보고, 담고, 주문합니다. 끝나면 가상 회원과 주문은 자동으로 지워집니다.</p>
+<form class="card" id="form">
+<fieldset class="set"><legend>부하 용량 (동시 사용자)</legend><div class="choices" id="users"></div></fieldset>
+<fieldset class="set"><legend>시간</legend><div class="choices" id="seconds"></div></fieldset>
+<div class="go"><label>비밀번호<input type="password" id="password" autocomplete="current-password" required></label>
+<button id="start">시작</button><button type="button" class="stop" id="stop" disabled>중지</button></div>
+<p id="say" role="alert"></p>
+</form>
+<section id="run" hidden><h2 id="title"></h2><div class="card">
+<div id="status" role="status"></div><progress id="bar" max="1"></progress>
+<div class="tiles" id="tiles"></div>
+<div class="charts" id="charts"></div>
+<details><summary>표로 보기</summary><div class="scroll"><table><thead><tr><th>시간<th>사용자<th>요청<th>실패<th>초당 요청<th>p95(ms)<th>CPU(%)<th>메모리(%)</tr></thead><tbody id="points"></tbody></table></div></details>
+</div></section>
+<h2>지난 결과</h2><div class="card scroll"><table><thead><tr><th>시작<th>사용자<th>시간<th>요청<th>실패율<th>절반의 응답<th>95%의 응답<th>주문<th>결과</tr></thead><tbody id="history"></tbody></table></div>
+<p class="sub">"95%의 응답"(p95)은 요청 100건 중 95건이 이 시간 안에 끝났다는 뜻입니다.</p>
+</main><script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const num=n=>Number(n).toLocaleString('ko-KR');
+const span=s=>s%60?(s>60?`${Math.floor(s/60)}분 ${Math.round(s%60)}초`:`${Math.round(s)}초`):`${s/60}분`;
+const pct=n=>`${+(n*100).toFixed(2)}%`;
+const when=s=>new Date(s).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const STATUS={starting:'준비 중',running:'실행 중',stopping:'멈추고 데이터를 지우는 중',cleaning:'가상 회원과 주문을 지우는 중',
+done:'정상 완료',stopped:'중지함',bad:'실패율 1% 초과 또는 내부 오류',failed:'실행하지 못함'};
+const LEVELS=[[10,'가벼움','초당 약 7건'],[30,'보통','초당 약 20건'],[60,'높음','초당 약 40건'],[100,'최대','초당 약 65건']];
+const radio=(name,value,html,on)=>`<label><input type="radio" name="${name}" value="${value}" ${on?'checked':''}>${html}</label>`;
+$('users').innerHTML=LEVELS.map(([n,t,d],i)=>radio('users',n,`<b>${t} · ${n}명</b><span class="sub">${d}</span>`,!i)).join('')
++radio('users','custom','<b>직접 입력</b><input type="number" id="custom" min="1" max="100" value="50" aria-label="동시 사용자 수"> 명');
+$('seconds').innerHTML=[60,180,300,600].map((s,i)=>radio('seconds',s,`<b>${span(s)}</b>`,!i)).join('');
+$('custom').onfocus=()=>document.querySelector('[name=users][value=custom]').checked=true;
+$('grafana').href=`http://${location.hostname}:3000/d/shop`;
+
+const CHARTS=[
+{title:'초당 요청',unit:'건',series:[['rps','초당 요청','--one']]},
+{title:'95%의 응답 시간',unit:'ms',series:[['p95_ms','응답 시간','--one']]},
+{title:'서버 사용률',unit:'%',top:100,series:[['cpu','CPU','--one'],['memory','메모리','--two']]}];
+$('charts').innerHTML=CHARTS.map(c=>`<figure><figcaption>${c.title} (${c.unit})<span class="key">${c.series.length>1?c.series.map(([,n,v])=>`<i style="background:var(${v})"></i>${n}`).join(''):''}</span></figcaption><svg viewBox="0 0 320 150" role="img" aria-label="${c.title} 그래프. 값은 아래 표에 있습니다."></svg><div class="tip"></div></figure>`).join('');
+const L=34,R=312,T=10,B=126;
+const nice=m=>{const p=10**Math.floor(Math.log10(m));return[1,2,5,10].map(k=>k*p).find(v=>v>=m)};
+let run=null,hover=null;
+function draw(){
+  document.querySelectorAll('#charts figure').forEach((f,i)=>{
+    const c=CHARTS[i],P=run.points,end=Math.max(run.seconds,P.at(-1)?.seconds??0);
+    const top=c.top??nice(Math.max(1,...P.flatMap(p=>c.series.map(([k])=>p[k]))));
+    const x=s=>L+(R-L)*s/end,y=v=>B-(B-T)*Math.min(v,top)/top;
+    let g=[0,top/2,top].map(v=>`<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-5}" y="${y(v)+4}" text-anchor="end">${num(v)}</text>`).join('')
+    +`<text x="${L}" y="143">0</text><text x="${R}" y="143" text-anchor="end">${span(run.seconds)}</text>`;
+    for(const[k,,v]of c.series){
+      g+=`<polyline points="${P.map(p=>`${x(p.seconds).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="var(${v})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if(P.length==1)g+=`<circle cx="${x(P[0].seconds)}" cy="${y(P[0][k])}" r="4" fill="var(${v})"/>`;
+    }
+    const p=hover&&P[hover.at],tip=f.querySelector('.tip');
+    if(p){
+      g+=`<line x1="${x(p.seconds)}" x2="${x(p.seconds)}" y1="${T}" y2="${B}" stroke="var(--sub)"/>`
+      +c.series.map(([k,,v])=>`<circle cx="${x(p.seconds)}" cy="${y(p[k])}" r="4" fill="var(${v})" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    }
+    f.querySelector('svg').innerHTML=g;
+    tip.style.display=p&&hover.chart==i?'block':'none';
+    if(p&&hover.chart==i){
+      tip.innerHTML=`<span class="sub">${span(Math.round(p.seconds))}</span><br>`+c.series.map(([k,n])=>`${n} <b>${num(p[k])}${c.unit}</b>`).join('<br>');
+      const w=f.clientWidth,px=x(p.seconds)/320*w;
+      tip.style.top='34px';tip.style.left=px>w/2?`${px-tip.offsetWidth-10}px`:`${px+10}px`;
+    }
+  });
+}
+document.querySelectorAll('#charts svg').forEach((s,i)=>{
+  s.onpointermove=s.onpointerdown=e=>{
+    if(!run?.points.length)return;
+    const b=s.getBoundingClientRect(),end=Math.max(run.seconds,run.points.at(-1).seconds),t=((e.clientX-b.left)/b.width*320-L)/(R-L)*end;
+    let at=0;run.points.forEach((p,j)=>{if(Math.abs(p.seconds-t)<Math.abs(run.points[at].seconds-t))at=j});
+    hover={chart:i,at};draw();
+  };
+  s.onpointerleave=()=>{hover=null;if(run)draw()};
+});
+function show(D){
+  const busy=D.active||D.outside;
+  document.querySelectorAll('.set').forEach(f=>f.disabled=busy);
+  $('start').disabled=busy;$('stop').disabled=!busy||D.current?.status=='stopping'&&D.active;
+  $('run').hidden=!D.current;
+  if(D.current){
+    if(run?.started!=D.current.started)hover=null;
+    run=D.current;const p=run.points.at(-1),r=run.result,over=!!run.ended;
+    $('title').textContent=`${over?'이번 결과':'진행 상황'} · ${run.users}명, ${span(run.seconds)}`;
+    $('status').innerHTML=`<b class="${run.status=='done'?'good':['bad','failed'].includes(run.status)?'bad':''}">${run.status=='done'?'✓ ':['bad','failed'].includes(run.status)?'✕ ':''}${STATUS[run.status]}</b> <span class="sub">${esc(over?run.message:p?`${span(Math.round(p.seconds))} 지남`:'')}</span>`
+    +(r?.reasons.length?`<div class="sub">실패 이유: ${r.reasons.map(q=>`${esc(q.method)} ${esc(q.route)} ${esc(q.reason)} ${num(q.count)}건`).join(', ')}</div>`:'');
+    $('bar').value=run.status=='done'?1:Math.min(1,(p?.seconds??0)/run.seconds);
+    const T=r&&over?[['전체 요청',num(r.requests)],['실패',`${num(r.failures)} (${pct(r.failure_rate)})`],['절반의 응답',`${num(r.p50_ms)}ms`],['95%의 응답',`${num(r.p95_ms)}ms`],['주문',num(r.orders)]]
+    :[['동시 사용자',num(p?.users??0)],['전체 요청',num(p?.requests??0)],['실패',num(p?.failures??0)],['초당 요청',num(p?.rps??0)],['95%의 응답',`${num(p?.p95_ms??0)}ms`],['주문',num(p?.orders??0)]];
+    $('tiles').innerHTML=T.map(([k,v])=>`<div><span class="sub">${k}</span><b>${v}</b></div>`).join('');
+    draw();
+    $('points').innerHTML=run.points.map(p=>`<tr><td>${span(Math.round(p.seconds))}<td>${p.users}<td>${num(p.requests)}<td>${p.failures}<td>${p.rps}<td>${p.p95_ms}<td>${p.cpu}<td>${p.memory}</tr>`).join('');
+  }
+  $('history').innerHTML=D.history.map(h=>`<tr><td>${when(h.started)}<td>${h.users}명<td>${span(h.seconds)}<td>${num(h.result.requests)}<td>${pct(h.result.failure_rate)}<td>${num(h.result.p50_ms)}ms<td>${num(h.result.p95_ms)}ms<td>${num(h.result.orders)}<td class="${h.status=='done'?'good':h.status=='stopped'?'':'bad'}">${STATUS[h.status]}</tr>`).join('')||'<tr><td colspan="9">아직 실행한 시험이 없습니다.</tr>';
+}
+let lost=false;
+const say=text=>$('say').textContent=text;
+async function load(){
+  try{
+    const r=await fetch('/api/state');if(!r.ok)throw 0;
+    const D=await r.json();show(D);
+    if(lost){lost=false;say('')}
+    if(D.outside)say('이 페이지 밖에서 시작했거나 남아 있는 부하 테스트가 있습니다. 중지를 누르면 멈추고 데이터를 지웁니다.');
+  }catch{lost=true;say('상태를 불러오지 못했습니다. 이 페이지의 서버가 켜져 있는지 확인하세요.')}
+}
+async function send(path,body){
+  say('');
+  const password=$('password').value;
+  if(!password){say('비밀번호를 입력하세요.');$('password').focus();return}
+  $('start').disabled=$('stop').disabled=true;
+  try{
+    const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Loadtest-Password':password},body:JSON.stringify(body)});
+    if(!r.ok)say((await r.json()).error);
+  }catch{say('요청을 보내지 못했습니다. 비밀번호에 한글이 있는지, 서버가 켜져 있는지 확인하세요.')}
+  load();
+}
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const pick=n=>document.querySelector(`[name=${n}]:checked`).value,users=pick('users');
+  send('/api/start',{users:+(users=='custom'?$('custom').value:users),seconds:+pick('seconds')});
+};
+$('stop').onclick=()=>send('/api/stop',{});
+load();setInterval(load,2000);
+</script></body></html>

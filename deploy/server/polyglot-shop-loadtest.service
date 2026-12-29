@@ -1,0 +1,15 @@
+[Unit]
+Description=polyglot-shop 부하 테스트 페이지
+
+[Service]
+EnvironmentFile=%h/polyglot-shop-deploy/loadtest.env
+ExecStart=/usr/bin/env python3 -I %h/polyglot-shop-deploy/loadtest/server.py
+Restart=always
+RestartSec=3s
+# 서버에만 신호를 보낸다. 서버가 실행 중인 부하 테스트를 멈추고 데이터를 지운 뒤 끝난다.
+KillMode=mixed
+TimeoutStopSec=2min
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
