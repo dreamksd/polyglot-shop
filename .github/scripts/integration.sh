@@ -31,9 +31,18 @@ cleanup() {
 trap cleanup EXIT
 
 compose config -q
-compose pull -q --policy missing
+compose --profile load pull -q --policy missing
 compose up -d --wait --wait-timeout 180 --pull never
 deploy/smoke.sh "http://127.0.0.1:$HTTP_PORT"
-for phase in 1 2 3; do
+for phase in 1 2 3 4; do
   "tests/e2e/phase$phase.sh" "http://127.0.0.1:$HTTP_PORT" "http://127.0.0.1:$GRAFANA_PORT"
 done
+
+# 가상 트래픽. 실패율이 1%를 넘으면 스스로 실패로 끝난다. 데이터는 볼륨과 함께 지워진다.
+LOAD_USERS=10 LOAD_MEMBERS=5 LOAD_DURATION_SECONDS=30 compose --profile load run --rm -T --no-deps --pull never loadgenerator
+orders=$(compose exec -T postgres psql -XqAt -U postgres -d order_db -c "SELECT count(*), count(*) FILTER (WHERE total_krw IS DISTINCT FROM
+  (SELECT sum(unit_price_krw * quantity) FROM order_items WHERE order_id = orders.id)) FROM orders")
+[[ $orders =~ ^[1-9][0-9]*\|0$ ]] || { echo "실패: 가상 트래픽의 주문이 없거나 금액이 틀림 (주문|틀린 주문: $orders)" >&2; exit 1; }
+restarted=$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" | xargs docker inspect -f '{{.RestartCount}} {{.Name}}' | sed '/^0 /d')
+[[ -z $restarted ]] || { echo "실패: 다시 시작된 컨테이너가 있음: $restarted" >&2; exit 1; }
+echo "통과: 가상 트래픽 30초, 주문 ${orders%|*}건의 금액, 재시작한 컨테이너 없음"

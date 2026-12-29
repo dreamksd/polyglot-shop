@@ -104,7 +104,7 @@ for key, value in json.loads(sys.argv[1])["services"]["grafana"]["environment"].
     print(f"{key}={value}")
 PY
 docker rm -f "$empty" >/dev/null 2>&1 || true
-docker run -d --name "$empty" --network none --memory 256m --env-file "$tmp/env" \
+docker run -d --name "$empty" --network none --memory 320m --env-file "$tmp/env" \
   -v "$PWD/observability/grafana/provisioning:/etc/grafana/provisioning:ro" \
   -v "$PWD/observability/grafana/dashboards:/etc/grafana/dashboards:ro" \
   "$(docker inspect -f '{{.Config.Image}}' "$project-grafana-1")" >/dev/null
@@ -137,7 +137,7 @@ cp observability/grafana/provisioning/alerting/notifications.yaml "$tmp/lowered/
 lowered_rules 0
 chmod -R a+rX "$tmp/lowered"
 docker rm -f "$lowered" >/dev/null 2>&1 || true
-docker create --name "$lowered" --network "${project}_grafana" --memory 256m -p 127.0.0.1::3000 --env-file "$tmp/env" \
+docker create --name "$lowered" --network "${project}_grafana" --memory 320m -p 127.0.0.1::3000 --env-file "$tmp/env" \
   -e "DISCORD_WEBHOOK_URL=http://$fake:8080/api/webhooks/test" -v "$tmp/lowered:/etc/grafana/provisioning:ro" \
   "$(docker inspect -f '{{.Config.Image}}' "$project-grafana-1")" >/dev/null
 docker network connect "${project}_monitoring" "$lowered"
