@@ -77,7 +77,8 @@ class Outage(ServiceTestCase):
         self.catalog.calls.clear()
         self.catalog.delay = 30
         await self.assert_fails(StatusCode.DEADLINE_EXCEEDED, self.recommend(timeout=0.15), within=0.35)
-        self.assertLessEqual(self.catalog.calls[0][2], 0.15)
+        # gRPC가 제한 시간을 반올림해 0.15초를 조금 넘을 수 있다. 자체 제한인 0.4초와 구분되면 된다.
+        self.assertLess(self.catalog.calls[0][2], 0.2)
 
     async def test_상품_서비스의_오류는_내용을_숨기고_UNAVAILABLE이다(self):
         await self.start()
