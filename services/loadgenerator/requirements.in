@@ -1,0 +1,2 @@
+# 바꾼 뒤 Dockerfile 위쪽의 명령으로 requirements.txt를 다시 만든다.
+locust==2.48.0
