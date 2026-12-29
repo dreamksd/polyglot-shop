@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # 모니터링 전체 확인. 개발 구성(deploy/dev.sh)에서 실행하고, 꺼져 있으면 켠다.
-# 알림은 실제 Discord 대신 가짜 수신 서버로 보낸다. 2분 지속 기준을 그대로 기다리므로 4분쯤 걸린다.
+# 알림은 실제 Discord 대신 가짜 수신 서버로 보낸다. 2분 지속 기준을 그대로 기다리므로 5분쯤 걸린다.
 # 끝나면 Grafana, productcatalog, redis를 원래 설정으로 되돌리고 개발 구성은 켜 둔다.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 project=polyglot-shop-dev
 shop=http://127.0.0.1:8081
-fake=observability-test-discord empty=observability-test-grafana
+fake=observability-test-discord empty=observability-test-grafana lowered=observability-test-lowered
 test_db=observability-test-postgres test_alloy=observability-test-alloy test_net=observability-test-net
 # 이전 실행의 무음 설정, 알림, 지표와 섞이지 않도록 실행마다 다른 이름을 쓴다.
 run=$(date +%s)
@@ -37,7 +37,7 @@ cleanup() {
   silence_tests || status=1
   # .env의 웹훅 설정으로 되돌린다.
   (unset DISCORD_WEBHOOK_URL; start_grafana) || status=1
-  docker rm -f -v "$fake" "$empty" "$test_db" "$test_alloy" "$recreated" "$crash5" "$crash30" >/dev/null 2>&1 || true
+  docker rm -f -v "$fake" "$empty" "$lowered" "$test_db" "$test_alloy" "$recreated" "$crash5" "$crash30" >/dev/null 2>&1 || true
   docker network rm "$test_net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
   exit "$status"
@@ -75,7 +75,9 @@ grafana=http://$port
 # 비밀번호가 명령 인자에 남지 않게 표준 입력으로 넘긴다.
 admin=$(docker exec "$project-grafana-1" printenv GF_SECURITY_ADMIN_PASSWORD)
 admin=${admin//\\/\\\\} admin=${admin//\"/\\\"}
-api() { local path=$1; shift; printf 'user = "admin:%s"\n' "$admin" | curl -sSf -m 20 -K - "$@" "$grafana$path"; }
+api() { api_at "$grafana" "$@"; }
+# api_at <Grafana 주소> <경로> [curl 옵션]
+api_at() { local url=$1$2; shift 2; printf 'user = "admin:%s"\n' "$admin" | curl -sSf -m 20 -K - "$@" "$url"; }
 prom() { api /api/datasources/proxy/uid/prometheus/api/v1/query --data-urlencode "query=$1"; }
 loki() { api /api/datasources/proxy/uid/loki/loki/api/v1/query_range -G --data-urlencode "query=$1"; }
 
@@ -113,6 +115,34 @@ docker run -d --name "$fake" --network "${project}_grafana" --memory 64m "$caddy
   sh -c 'printf ":8080 {\n log {\n output stdout\n format json\n }\n log_append body {http.request.body}\n respond 204\n}\n" >/tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile' >/dev/null
 DISCORD_WEBHOOK_URL=http://$fake:8080/api/webhooks/test start_grafana || fail "가짜 웹훅으로 Grafana를 시작하지 못함"
 
+api /api/v1/provisioning/alert-rules >"$tmp/rules"
+# 서버 메모리와 디스크는 실제로 채울 수 없으므로, 기준을 0%로 낮춘 별도 Grafana로 발송과 해소를 확인한다.
+# 시작하고 알리는 데 30초쯤 걸리므로 미리 켜 둔다.
+# lowered_rules <기준>: 실제 규칙에서 기준과 기다리는 시간만 바꾼다. 지표는 개발 환경의 실제 값이다.
+lowered_rules() {
+  python3 - "$tmp/rules" "$1" >"$tmp/lowered/alerting/rules.json" <<'PY'
+import json, sys
+rules = [r for r in json.load(open(sys.argv[1])) if r["uid"] in ("server-memory", "disk-usage", "redis-memory")]
+assert len(rules) == 3
+kept = ("uid", "title", "condition", "noDataState", "execErrState", "annotations", "data")
+for r in rules:
+    r["data"][1]["model"]["conditions"][0]["evaluator"]["params"] = [float(sys.argv[2])]
+json.dump({"apiVersion": 1, "groups": [{"orgId": 1, "name": "lowered", "folder": "lowered", "interval": "10s",
+                                        "rules": [{**{k: r[k] for k in kept}, "for": "0s"} for r in rules]}]}, sys.stdout)
+PY
+}
+mkdir -p "$tmp/lowered/alerting" "$tmp/lowered/dashboards" "$tmp/lowered/plugins"
+cp -R observability/grafana/provisioning/datasources "$tmp/lowered/"
+cp observability/grafana/provisioning/alerting/notifications.yaml "$tmp/lowered/alerting/"
+lowered_rules 0
+chmod -R a+rX "$tmp/lowered"
+docker rm -f "$lowered" >/dev/null 2>&1 || true
+docker create --name "$lowered" --network "${project}_grafana" --memory 256m -p 127.0.0.1::3000 --env-file "$tmp/env" \
+  -e "DISCORD_WEBHOOK_URL=http://$fake:8080/api/webhooks/test" -v "$tmp/lowered:/etc/grafana/provisioning:ro" \
+  "$(docker inspect -f '{{.Config.Image}}' "$project-grafana-1")" >/dev/null
+docker network connect "${project}_monitoring" "$lowered"
+docker start "$lowered" >/dev/null
+
 echo "== 추적과 로그"
 # 표준 입력의 조회 결과 개수
 count() { python3 -c 'import json, sys; print(len(json.load(sys.stdin)["data"]["result"]))'; }
@@ -121,6 +151,9 @@ prom_count() { [[ $(prom "$1" | count) == "$2" ]]; }
 wait_for 60 "모니터링 대상이 모두 정상이 아님" \
   prom_count '(probe_success or pg_up or up{job=~"probe|postgres|monitoring"}) == 1' 15
 
+# 장바구니 지표가 있도록 한 번 담고 비운다.
+curl -sSf -m 10 -o /dev/null -c "$tmp/cookies" "$shop/cart/items" -d product_id=mug-white -d quantity=1
+curl -sSf -m 10 -o /dev/null -b "$tmp/cookies" "$shop/cart/items/mug-white" -d quantity=0
 request_id=$(curl -sS -m 10 -D - -o /dev/null "$shop/products" | tr -d '\r' | sed -n 's/^x-request-id: //Ip')
 [[ $request_id =~ ^[0-9a-f]{32}$ ]] || fail "응답에 X-Request-ID가 없음"
 for path in /products/mug-white /products/none; do curl -sS -m 10 -o /dev/null "$shop$path"; done
@@ -158,6 +191,194 @@ redis_metrics='count({job="redis", service="redis", __name__=~"redis_(up|memory_
 redis_ready() { [[ $(prom "$redis_metrics" | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["result"][0]["value"][1])') == 5 ]]; }
 wait_for 40 "Redis 지표가 모이지 않음" redis_ready
 ok "Redis의 상태, 메모리, 제거된 키 수, 명령 수 수집"
+
+echo "== 알림 기준과 대시보드"
+api '/api/search?type=dash-db' >"$tmp/dashboards"
+python3 - "$tmp/rules" "$tmp/dashboards" <<'PY'
+import json, sys
+rules, dashboards = (json.load(open(p)) for p in sys.argv[1:])
+assert {(r["uid"], r["for"]) for r in rules} == {
+    ("service-down", "2m"), ("monitoring-down", "2m"), ("error-rate", "5m"), ("slow-response", "5m"),
+    ("server-memory", "5m"), ("redis-memory", "5m"), ("container-restart", "0s"), ("disk-usage", "0s")}, rules
+assert {d["uid"] for d in dashboards} == {"overview", "shop", "service", "server", "postgres", "redis"}, dashboards
+PY
+
+# 실제 규칙과 대시보드의 조회식을 만들어 낸 지표로 계산해 본다.
+mkdir "$tmp/promtool"
+python3 - "$tmp/rules" observability/grafana/dashboards/shop.json "$tmp/promtool" <<'PY'
+import json, sys
+rules, shop, out = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
+
+# Grafana의 규칙을 같은 뜻의 Prometheus 규칙으로 옮긴다.
+def alert(r):
+    query, threshold = r["data"]
+    test = threshold["model"]["conditions"][0]["evaluator"]
+    return {"alert": r["uid"], "for": r["for"], "expr": f'({query["model"]["expr"]}\n) {dict(gt=">", lt="<")[test["type"]]} {test["params"][0]}'}
+json.dump({"groups": [{"name": "alerts", "rules": [alert(r) for r in rules]}]}, open(f"{out}/rules.json", "w"))
+
+# 지표는 15초마다 하나씩, 30분 동안의 값이다.
+N = 121
+def series(name, value, **labels):
+    text = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    return {"series": f"{name}{{{text}}}", "values": " ".join("_" if v is None else str(v) for v in map(value, range(N)))}
+def http(code, value): return series("http_server_request_duration_seconds_count", value, service="frontend", http_response_status_code=code)
+def rpc(code, value): return series("rpc_server_call_duration_seconds_count", value, service="order", rpc_status_code=code)
+def expect(name, minute, **labels):
+    return {"eval_time": f"{minute}m", "alertname": name, "exp_alerts": [{"exp_labels": labels}] if labels else []}
+def quiet(name, *minutes): return [expect(name, m) for m in minutes]
+
+tests = []
+def case(name, inputs, alerts=(), exprs=()):
+    tests.append({"name": name, "interval": "15s", "input_series": inputs, "alert_rule_test": list(alerts), "promql_expr_test": list(exprs)})
+
+case("5분에 오류 2건은 모두 실패해도 알리지 않는다", [http("503", lambda i: i // 10)], quiet("error-rate", 10, 15, 20, 30))
+case("5분에 오류 3건 이상이 이어지면 알린다", [http("200", lambda i: i // 4), http("503", lambda i: i // 6)],
+     [expect("error-rate", 4), expect("error-rate", 15, service="frontend"), expect("error-rate", 30, service="frontend")])
+case("gRPC 오류도 세고, 처음 나타난 오류도 알린다", [rpc("OK", lambda i: i), rpc("UNAVAILABLE", lambda i: (i - 40) // 4 + 1 if i >= 40 else None)],
+     [expect("error-rate", 10), expect("error-rate", 22, service="order")])
+case("한꺼번에 난 오류는 이어지지 않으면 알리지 않는다", [http("200", lambda i: i), http("503", lambda i: 0 if i < 40 else 10)], quiet("error-rate", 11, 13, 15, 16, 20))
+case("요청이 많으면 오류가 3건을 넘어도 5%까지는 알리지 않는다", [http("200", lambda i: 24 * i), http("500", lambda i: i)], quiet("error-rate", 15, 30))
+case("요청 형식 오류와 취소는 오류로 세지 않는다", [rpc("INVALID_ARGUMENT", lambda i: i), rpc("CANCELLED", lambda i: i)], quiet("error-rate", 15, 30))
+
+def redis(percent, limit=1000):
+    return [series("redis_memory_used_bytes", lambda i: percent * 10, service="redis", job="redis"),
+            series("redis_memory_max_bytes", lambda i: limit, service="redis", job="redis")]
+case("Redis 메모리 91%가 5분 넘으면 알린다", redis(91), [expect("redis-memory", 4), expect("redis-memory", 6, service="redis")])
+case("Redis 메모리 89%는 알리지 않는다", redis(89), quiet("redis-memory", 6, 30))
+case("Redis에 한도가 없으면 알리지 않는다", redis(91, 0), quiet("redis-memory", 6, 30))
+
+def server(memory, disk):
+    return [series("node_memory_MemTotal_bytes", lambda i: 100), series("node_memory_MemAvailable_bytes", lambda i: 100 - memory),
+            series("node_filesystem_size_bytes", lambda i: 100, mountpoint="/"), series("node_filesystem_free_bytes", lambda i: 100 - disk, mountpoint="/"),
+            series("node_filesystem_avail_bytes", lambda i: 100 - disk, mountpoint="/")]
+fired = lambda name, minute, **labels: {"eval_time": f"{minute}m", "alertname": name, "exp_alerts": [{"exp_labels": labels}]}
+case("서버 메모리 91%, 디스크 81%", server(91, 81), [expect("server-memory", 4), fired("server-memory", 6), fired("disk-usage", 1, mountpoint="/")])
+case("서버 메모리 89%, 디스크 79%", server(89, 79), quiet("server-memory", 30) + quiet("disk-usage", 30))
+
+def slow(under_1s):
+    bucket = lambda le, share: series("http_server_request_duration_seconds_bucket", lambda i: share * i, service="frontend", le=le)
+    return [bucket("0.5", 0), bucket("1", under_1s), bucket("5", 100), bucket("+Inf", 100)]
+case("p95가 1초를 넘으면 알린다", slow(90), [expect("slow-response", 4), expect("slow-response", 7, service="frontend")])
+case("1초를 넘는 요청이 4%면 알리지 않는다", slow(96), quiet("slow-response", 7, 30))
+
+# 쇼핑 현황의 합계는 1분 막대를 더한 값이다. 새로 생긴 카운터와 재시작에도 정확해야 한다.
+exprs = {p["title"]: p["targets"][0]["expr"] for p in shop["panels"] if p["type"] == "stat"}
+def total(title, value):
+    expr = exprs[title].replace("$__interval", "1m")
+    return {"expr": f"sum_over_time((\n{expr}\n)[26m:1m])", "eval_time": "26m", "exp_samples": [{"labels": "{}", "value": value}]}
+def info(service): return series("target_info", lambda i: 1, service=service)
+def orders(instance, value): return series("shop_orders_total", value, service="order", instance=instance, result="created")
+def signups(value): return series("shop_signups_total", value, service="user", result="created")
+def added(value): return series("rpc_server_call_duration_seconds_count", value, service="cart", rpc_method="shop.cart.v1.CartService/AddItem", rpc_status_code="OK")
+case("주문 7건: 새로 시작한 order의 첫 값이 2여도 센다",
+     [orders("a", lambda i: min(i // 5, 5) if i < 50 else None), orders("b", lambda i: 2 if i >= 60 else None)], exprs=[total("주문", 7)])
+case("가입 8건: 카운터가 막대 도중과 사이에서 0으로 돌아가도 센다",
+     [info("user"), signups(lambda i: 0 if i < 10 else 3 if i < 42 else 0 if i < 46 else 4 if i < 81 else 1)], exprs=[total("가입", 8)])
+case("담기 1건: 첫 담기로 생긴 카운터도 센다", [info("cart"), added(lambda i: 1 if i >= 50 else None)], exprs=[total("담기", 1)])
+case("담기 0건: 요청이 없으면 빈칸이 아니라 0이다", [info("cart")], exprs=[total("담기", 0)])
+case("지표가 끊겼다 이어져도 전체를 새로 센 것으로 보지 않는다",
+     [info("cart"), added(lambda i: None if 40 <= i < 80 else 500 if i < 40 else 501)],
+     exprs=[{**total("담기", 1), "expr": total("담기", 1)["expr"].replace("[26m:1m]", "[20m:1m]")}])
+json.dump({"rule_files": ["rules.json"], "evaluation_interval": "30s", "tests": tests}, open(f"{out}/test.json", "w"))
+PY
+docker run --rm --network none --memory 200m --user "$(id -u)" -v "$tmp/promtool:/work:ro" --entrypoint promtool \
+  "$(docker inspect -f '{{.Config.Image}}' "$project-prometheus-1")" test rules /work/test.json >"$tmp/promtool.log" 2>&1 ||
+  { cat "$tmp/promtool.log" >&2; fail "알림 기준이나 집계 계산이 다름"; }
+ok "알림 기준의 경계와 쇼핑 현황 집계 (만들어 낸 지표 $(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["tests"]))' "$tmp/promtool/test.json")가지)"
+
+# 모든 대시보드의 모든 조회를 화면과 같은 경로로 실행한다. 서비스 상세는 서비스마다 확인한다.
+cat >"$tmp/panels.py" <<'PY'
+import base64, concurrent.futures, json, os, re, sys, time, urllib.error, urllib.request
+grafana, login = sys.argv[1], base64.b64encode(f'admin:{os.environ["ADMIN"]}'.encode()).decode()
+services = ["frontend", "productcatalog", "user", "cart", "order", "recommendation"]
+# 조용하거나 배포가 없으면 비어 있는 것이 정상이다.
+may_be_empty = {"배포 기록", "서비스별 오류·경고 로그", "최근 오류·경고 로그"}
+units = {"m": 60, "h": 3600, "d": 86400}
+
+def run(job):
+    name, targets, panel, seconds = job
+    least = int(panel["interval"][:-1]) * units[panel["interval"][-1]] if "interval" in panel else 15
+    points = panel.get("maxDataPoints", 600)
+    now = int(time.time() * 1000)
+    body = {"from": str(now - seconds * 1000), "to": str(now), "queries": [
+        {**t, "intervalMs": max(least, seconds // points) * 1000, "maxDataPoints": points} for t in targets]}
+    request = urllib.request.Request(f"{grafana}/api/ds/query", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Authorization": f"Basic {login}"})
+    try:
+        results = json.load(urllib.request.urlopen(request, timeout=30))["results"]
+    except urllib.error.HTTPError as e:
+        return name, e.read().decode(), 0
+    errors = [r["error"] for r in results.values() if r.get("error")]
+    frames = [len(f["data"]["values"][0]) for r in results.values() for f in r.get("frames", []) if f["data"]["values"]]
+    # 숫자 하나를 보여 주는 패널에 값이 둘 이상이면 어느 것이 맞는지 알 수 없다.
+    if panel.get("type") == "stat" and panel["title"] != "서비스 상태" and sum(map(bool, frames)) > 1:
+        errors.append("값이 여러 개")
+    return name, "; ".join(errors), sum(frames)
+
+jobs = []
+for path in sys.argv[2:]:
+    board = json.load(open(path))
+    n, unit = re.fullmatch(r"now-(\d+)([mhd])", board["time"]["from"]).groups()
+    seconds = int(n) * units[unit]
+    for service in services if board["templating"]["list"] else [""]:
+        for panel in board["panels"]:
+            if panel.get("targets"):
+                targets = json.loads(json.dumps(panel["targets"]).replace("$service", service))
+                jobs.append((f'{board["title"]} {service} / {panel["title"]}', targets, panel, seconds))
+    for a in board["annotations"]["list"]:
+        target = {"refId": "A", "datasource": a["datasource"], "expr": a["expr"], "range": True}
+        jobs.append((f'{board["title"]} / 표시: {a["name"]}', [target], {"title": "배포 기록", "interval": "1m", "maxDataPoints": 11000}, seconds))
+bad = 0
+with concurrent.futures.ThreadPoolExecutor(6) as pool:
+    for job, (name, error, rows) in zip(jobs, pool.map(run, jobs)):
+        # 서비스마다 쓰는 지표가 달라 서비스 상세는 frontend에서만 빈 패널을 찾는다.
+        checked = job[2]["title"] not in may_be_empty and not any(f" {s} /" in name for s in services[1:])
+        if error or (checked and not rows):
+            print(f"{name}: {error or '값이 없음'}", file=sys.stderr)
+            bad += 1
+if len(jobs) < 100:
+    sys.exit("대시보드 조회를 읽지 못함")
+print(len(jobs))
+sys.exit(bad > 0)
+PY
+panels_ready() { ADMIN=$1 python3 "$tmp/panels.py" "$grafana" observability/grafana/dashboards/*.json >"$tmp/panels" 2>"$tmp/panels.err"; }
+raw_admin=$(docker exec "$project-grafana-1" printenv GF_SECURITY_ADMIN_PASSWORD)
+# 방금 보낸 요청의 지표는 15초 뒤에 모인다.
+deadline=$((SECONDS + 60))
+until panels_ready "$raw_admin"; do
+  ((SECONDS < deadline)) || { cat "$tmp/panels.err" >&2; fail "오류가 나거나 빈 패널이 있음"; }
+  sleep 3
+done
+ok "알림 규칙 8개, 대시보드 6개의 모든 조회 $(cat "$tmp/panels")개"
+
+# received <firing|resolved> <알림 이름[: 서비스]> [시각]: 가짜 서버가 그 시각(기본: 장애를 낸 때) 뒤에 받은 알림을 출력한다.
+# 직전 실행의 알림이 늦게 올 수 있으므로 시각을 확인한다.
+received() {
+  docker logs --since "${3:-$stopped_at}" "$fake" 2>/dev/null | python3 -c '
+import json, sys
+mark = {"firing": "[장애]", "resolved": "[해소]"}[sys.argv[1]]
+for line in sys.stdin.readlines():
+    try:
+        message = json.loads(json.loads(line)["body"])
+        title, content = message["embeds"][0]["title"], message["content"]
+    except (ValueError, KeyError, TypeError):
+        continue
+    service = sys.argv[2].partition(": ")[2]
+    if mark in title and title.endswith(sys.argv[2]) and service in content.lower():
+        print(title, content.strip(), sep="\n")
+        sys.exit()
+sys.exit(1)' "$1" "$2"
+}
+low_alerts=("서버 메모리 부족" "디스크 부족" "Redis 메모리 부족: redis")
+for name in "${low_alerts[@]}"; do
+  wait_for 90 "기준을 낮춰도 알림이 오지 않음: $name" received firing "$name" 0
+  received firing "$name" 0 | sed 's/^/  | /'
+done
+# 다시 기준 아래가 되도록 100%로 올린다. 해소는 장애 알림을 기다린 뒤 확인한다.
+raised_at=$(date +%s)
+lowered_rules 100
+api_at "http://$(docker port "$lowered" 3000/tcp)" /api/admin/provisioning/alerting/reload -X POST >/dev/null
+ok "서버 메모리, 디스크, Redis 메모리 알림 도착"
 
 echo "== 장애 알림 (2분 지속 기준을 기다리는 동안 다른 항목도 확인)"
 stopped=$SECONDS stopped_at=$(date +%s)
@@ -214,36 +435,6 @@ wait_for 60 "특수문자가 든 비밀번호로 DB 지표를 수집하지 못�
 docker rm -f -v "$test_db" "$test_alloy" >/dev/null
 ok "특수문자가 든 DB 비밀번호로 지표 수집"
 
-api /api/v1/provisioning/alert-rules >"$tmp/rules"
-api '/api/search?type=dash-db' >"$tmp/dashboards"
-python3 - "$tmp/rules" "$tmp/dashboards" <<'PY'
-import json, sys
-rules, dashboards = (json.load(open(p)) for p in sys.argv[1:])
-assert {(r["uid"], r["for"]) for r in rules} == {
-    ("service-down", "2m"), ("monitoring-down", "2m"), ("error-rate", "5m"), ("slow-response", "5m"),
-    ("server-memory", "5m"), ("container-restart", "0s"), ("disk-usage", "0s")}, rules
-assert {d["uid"] for d in dashboards} == {"overview", "service", "server", "postgres"}, dashboards
-PY
-# 대시보드의 모든 지표 조회가 오류 없이 값을 돌려주는지 확인한다.
-python3 - observability/grafana/dashboards/*.json >"$tmp/queries" <<'PY'
-import json, sys
-for path in sys.argv[1:]:
-    for panel in json.load(open(path))["panels"]:
-        exprs = [t["expr"] for t in panel.get("targets", []) if t["datasource"]["type"] == "prometheus"]
-        if exprs:
-            print(panel["title"], *(" ".join(e.split()).replace("$__rate_interval", "5m").replace("$service", "frontend") for e in exprs), sep="\t")
-PY
-[[ $(wc -l <"$tmp/queries") -ge 30 ]] || fail "대시보드 조회를 읽지 못함"
-while IFS=$'\t' read -r -a panel; do
-  total=0
-  for expr in "${panel[@]:1}"; do
-    n=$(prom "$expr" | count) || fail "대시보드 조회 오류: ${panel[0]}"
-    ((total += n)) || true
-  done
-  ((total > 0)) || fail "대시보드의 빈 패널: ${panel[0]}"
-done <"$tmp/queries"
-ok "알림 규칙 7개, 대시보드 4개의 모든 지표 조회"
-
 # 배포와 복구처럼 같은 서비스를 네 번 새로 만든다. 매번 새 컨테이너가 지표에 보일 때까지 기다린다.
 for n in 1 2 3 4 5; do
   run_test_container "$recreated" 'exec sleep 600'
@@ -259,23 +450,6 @@ values = {r["metric"]["service"]: float(r["value"][1]) for r in json.load(sys.st
 assert values[sys.argv[1]] == 0, values' "$recreated" || fail "새로 만든 컨테이너를 재시작으로 셈"
 ok "같은 서비스를 네 번 새로 만들어도 재시작 0번"
 
-# received <firing|resolved> <알림 이름: 서비스> [시각]: 가짜 서버가 그 시각(기본: 장애를 낸 때) 뒤에 받은 알림을 출력한다.
-# 직전 실행의 알림이 늦게 올 수 있으므로 시각을 확인한다.
-received() {
-  docker logs --since "${3:-$stopped_at}" "$fake" 2>/dev/null | python3 -c '
-import json, sys
-mark = {"firing": "[장애]", "resolved": "[해소]"}[sys.argv[1]]
-for line in sys.stdin.readlines():
-    try:
-        message = json.loads(json.loads(line)["body"])
-        title, content = message["embeds"][0]["title"], message["content"]
-    except (ValueError, KeyError, TypeError):
-        continue
-    if mark in title and title.endswith(sys.argv[2]) and sys.argv[2].split(": ")[1] in content:
-        print(title, content.strip(), sep="\n")
-        sys.exit()
-sys.exit(1)' "$1" "$2"
-}
 down="서비스 중단: productcatalog" restarting="컨테이너 반복 재시작"
 for name in "$crash5" "$crash30"; do
   wait_for $((240 - (SECONDS - stopped))) "반복 재시작 알림이 오지 않음: $name" received firing "$restarting: $name"
@@ -293,6 +467,13 @@ for name in redis cart; do
   wait_for $((240 - (SECONDS - stopped))) "중단 알림이 오지 않음: $name" received firing "서비스 중단: $name"
 done
 ok "함께 멈춘 Redis와 그 영향을 받은 cart도 중단 알림 도착"
+
+for name in "${low_alerts[@]}"; do
+  wait_for 120 "해소 알림이 오지 않음: $name" received resolved "$name" "$raised_at"
+  received resolved "$name" "$raised_at" | sed 's/^/  | /'
+done
+docker rm -f -v "$lowered" >/dev/null
+ok "서버 메모리, 디스크, Redis 메모리 해소 알림 도착"
 
 restarted=$SECONDS restarted_at=$(date +%s)
 compose start productcatalog redis >/dev/null 2>&1

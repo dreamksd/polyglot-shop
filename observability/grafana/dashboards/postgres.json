@@ -634,8 +634,8 @@
     },
     {
       "type": "timeseries",
-      "title": "서비스 연결 풀",
-      "description": "사용 중이 최대에 닿으면 요청이 기다린다.",
+      "title": "서비스별 연결",
+      "description": "서비스가 자기 DB에 열어 둔 연결과 그중 일하고 있는 연결. 연결 풀 지표는 언어마다 달라 DB가 센 값을 쓴다. 사용 중이 풀 크기(productcatalog 4, user 5, order 7)에 계속 닿으면 요청이 기다린다.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -647,8 +647,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "pgxpool_acquired_connections",
-          "legendFormat": "{{service}} 사용 중",
+          "expr": "label_replace(label_replace(sum by (datname) (pg_stat_activity_count{datname=~\".+_db\", usename!~\"monitor|postgres\"}), \"service\", \"$1\", \"datname\", \"(.+)_db\"), \"service\", \"productcatalog\", \"datname\", \"catalog_db\")",
+          "legendFormat": "{{service}} 연결",
           "range": true,
           "instant": false
         },
@@ -658,19 +658,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "pgxpool_idle_connections",
-          "legendFormat": "{{service}} 대기",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "pgxpool_max_connections",
-          "legendFormat": "{{service}} 최대",
+          "expr": "label_replace(label_replace(sum by (datname) (pg_stat_activity_count{datname=~\".+_db\", usename!~\"monitor|postgres\", state!~\"idle|disabled\"}), \"service\", \"$1\", \"datname\", \"(.+)_db\"), \"service\", \"productcatalog\", \"datname\", \"catalog_db\")",
+          "legendFormat": "{{service}} 사용 중",
           "range": true,
           "instant": false
         }

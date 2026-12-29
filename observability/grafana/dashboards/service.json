@@ -855,8 +855,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (pgx_operation_type, le) (rate(db_client_operation_duration_seconds_bucket{service=\"$service\"}[$__rate_interval])))",
-          "legendFormat": "DB {{pgx_operation_type}}",
+          "expr": "histogram_quantile(0.95, sum by (pgx_operation_type, db_operation_name, le) (rate(db_client_operation_duration_seconds_bucket{service=\"$service\"}[$__rate_interval])))",
+          "legendFormat": "DB {{pgx_operation_type}}{{db_operation_name}}",
           "range": true,
           "instant": false
         }

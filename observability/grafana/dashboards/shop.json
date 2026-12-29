@@ -1,0 +1,792 @@
+{
+  "uid": "shop",
+  "title": "쇼핑 현황",
+  "description": "가입, 담기, 주문이 얼마나 있었는지와 새 버전이 시작된 때를 함께 본다.",
+  "tags": [
+    "polyglot-shop"
+  ],
+  "editable": false,
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "timezone": "Asia/Seoul",
+  "graphTooltip": 1,
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "polyglot-shop"
+      ],
+      "title": "대시보드",
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "새 버전 시작",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "purple",
+        "expr": "count by (service, service_version) (target_info) unless count by (service, service_version) (count_over_time(target_info[1h] offset 1m))",
+        "titleFormat": "{{service}} 새 버전",
+        "textFormat": "{{service_version}}",
+        "step": "60s",
+        "useValueForTime": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "가입",
+      "description": "가입에 성공한 수. 화면에서 고른 기간의 합계이며 가상 트래픽도 포함한다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) - (last_over_time(shop_signups_total{result=\"created\"}[1d]) or 0 * last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)) and resets(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)\n)\n# 요청이 없으면 0, 서비스의 지표 자체가 없으면 빈칸\nor 0 * count(last_over_time(target_info{service=\"user\"}[$__interval] offset -$__interval))",
+          "legendFormat": "__auto",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "지표 없음",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "지표 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "담기",
+      "description": "장바구니에 담기에 성공한 횟수. 수량은 세지 않는다. 화면에서 고른 기간의 합계이며 가상 트래픽도 포함한다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) - (last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[1d]) or 0 * last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)) >= 0 unless resets(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)) and resets(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)\n)\n# 요청이 없으면 0, 서비스의 지표 자체가 없으면 빈칸\nor 0 * count(last_over_time(target_info{service=\"cart\"}[$__interval] offset -$__interval))",
+          "legendFormat": "__auto",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "지표 없음",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "지표 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 2,
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "주문",
+      "description": "새로 만든 주문 수. 화면에서 고른 기간의 합계이며 가상 트래픽도 포함한다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"created\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "__auto",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "지표 없음",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "지표 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 3,
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "실패한 주문",
+      "description": "서버 문제로 만들지 못한 주문. 화면에서 고른 기간의 합계이며 가상 트래픽도 포함한다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"failed\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "__auto",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "지표 없음",
+                  "color": "text"
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "지표 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 4,
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "결과별 주문",
+      "description": "완료: 새 주문. 중복 요청: 주문 버튼을 두 번 눌러 이미 만든 주문을 돌려준 것. 거절: 빈 장바구니나 바뀐 합계, 다른 서비스 중단 등으로 받지 않은 것. 실패: 서버 문제. 보라색 선은 새 버전이 시작된 때다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"created\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"created\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "완료",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"replayed\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"replayed\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "중복 요청",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"rejected\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"rejected\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "거절",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) - (last_over_time(shop_orders_total{result=\"failed\"}[1d]) or 0 * last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)) and resets(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_orders_total{result=\"failed\"}[$__interval] offset -$__interval)\n)",
+          "legendFormat": "실패",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "axisSoftMax": 5,
+            "barAlignment": 1,
+            "barWidthFactor": 0.8,
+            "lineWidth": 0,
+            "fillOpacity": 100,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "완료"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "중복 요청"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "거절"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "실패"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#dc3c3d"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 5,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "담기",
+      "description": "장바구니에 담기에 성공한 횟수",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) - (last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[1d]) or 0 * last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)) >= 0 unless resets(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)) and resets(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(rpc_server_call_duration_seconds_count{service=\"cart\", rpc_method=~\".*/AddItem\", rpc_status_code=\"OK\"}[$__interval] offset -$__interval)\n)\n# 요청이 없으면 0, 서비스의 지표 자체가 없으면 빈칸\nor 0 * count(last_over_time(target_info{service=\"cart\"}[$__interval] offset -$__interval))",
+          "legendFormat": "담기",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "axisSoftMax": 5,
+            "barAlignment": 1,
+            "barWidthFactor": 0.8,
+            "lineWidth": 0,
+            "fillOpacity": 100,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "담기"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 6,
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "가입",
+      "description": "가입에 성공한 수",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "# 막대 하나 동안 늘어난 수. increase만 쓰면 새로 생긴 카운터의 첫 값이 빠지고 정수가 아니게 된다.\nsum(\n  # 막대가 시작될 때의 값(없었으면 0)과의 차이\n  (last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) - (last_over_time(shop_signups_total{result=\"created\"}[1d]) or 0 * last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)) >= 0 unless resets(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 도중에 다시 시작해 0부터 다시 센 경우\n  or (round(increase(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)) and resets(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval) > 0)\n  # 막대 사이에 다시 시작한 경우\n  or last_over_time(shop_signups_total{result=\"created\"}[$__interval] offset -$__interval)\n)\n# 요청이 없으면 0, 서비스의 지표 자체가 없으면 빈칸\nor 0 * count(last_over_time(target_info{service=\"user\"}[$__interval] offset -$__interval))",
+          "legendFormat": "가입",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "axisSoftMax": 5,
+            "barAlignment": 1,
+            "barWidthFactor": 0.8,
+            "lineWidth": 0,
+            "fillOpacity": 100,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "가입"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "interval": "1m",
+      "maxDataPoints": 100,
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "배포 기록",
+      "description": "고른 기간에 새로 나타난 서비스 버전(커밋)과 처음 보고한 시각. 전에 실행하던 버전으로 되돌린 것은 나오지 않는다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "1000 * min by (service, service_version) (min_over_time(timestamp(target_info)[$__range:1m]))\nunless count by (service, service_version) (last_over_time(target_info[1d] offset $__range))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "service": 1,
+              "service_version": 2
+            },
+            "renameByName": {
+              "Value": "시각",
+              "service": "서비스",
+              "service_version": "버전"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "시각",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
+          },
+          "noValue": "이 기간에 새 버전 없음"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "시각"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "서비스"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      }
+    }
+  ]
+}
