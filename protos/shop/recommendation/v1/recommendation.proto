@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package shop.recommendation.v1;
+
+import "shop/catalog/v1/catalog.proto";
+
+option java_multiple_files = true;
+option java_package = "shop.recommendation.v1";
+option csharp_namespace = "Shop.Recommendation.V1";
+
+service RecommendationService {
+  // 보고 있거나 담은 상품을 뺀 추천 상품. 같은 분류의 상품이 먼저 나온다.
+  // 추천할 상품이 없으면 빈 목록이다. 조회만 하므로 다시 보내도 된다.
+  // 형식이 틀리면 INVALID_ARGUMENT, 상품 서비스가 응답하지 않으면 UNAVAILABLE.
+  rpc ListRecommendations(ListRecommendationsRequest) returns (ListRecommendationsResponse);
+}
+
+message ListRecommendationsRequest {
+  // 보고 있거나 담은 상품. 결과에서 빠진다. 최대 100개, 각각 1~100바이트.
+  // 비어 있으면 전체에서 고른다. 없는 상품의 id는 무시한다.
+  repeated string product_ids = 1;
+  int32 limit = 2;  // 0이면 4, 최대 12
+}
+
+message ListRecommendationsResponse {
+  repeated shop.catalog.v1.Product products = 1;  // 조회 시점의 이름과 가격
+}
