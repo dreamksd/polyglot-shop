@@ -13,3 +13,4 @@
 ## 대시보드
 `python3 dashboard/server.py` 실행 후 http://127.0.0.1:8090
 같은 네트워크의 다른 기기에서도 보려면 `DASHBOARD_HOST=0.0.0.0`을 붙여 실행한다. 로그인이 없으니 믿을 수 있는 내부망에서만 쓴다.
+운영 컴퓨터에서는 systemd 사용자 서비스 `polyglot-shop-dashboard`가 부팅할 때 켠다. 직접 실행하지 말고 `systemctl --user status|restart polyglot-shop-dashboard`를 쓴다.
