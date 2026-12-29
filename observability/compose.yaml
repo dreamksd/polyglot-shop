@@ -165,7 +165,7 @@ services:
   grafana:
     <<: *common
     image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
-    mem_limit: 256m
+    mem_limit: 320m
     environment:
       GOMEMLIMIT: 210MiB
       # 관리자 비밀번호는 DB를 처음 만들 때만 적용된다.
