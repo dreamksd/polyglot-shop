@@ -30,10 +30,12 @@ import (
 	"polyglot-shop/frontend/internal/fakecart"
 	"polyglot-shop/frontend/internal/fakecatalog"
 	"polyglot-shop/frontend/internal/fakeorder"
+	"polyglot-shop/frontend/internal/fakerecommendation"
 	"polyglot-shop/frontend/internal/fakeuser"
 	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
 	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
+	recommendationv1 "polyglot-shop/frontend/internal/genproto/recommendationv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
@@ -65,6 +67,9 @@ type env struct {
 	carts   *grpc.Server
 	order   *fakeorder.Server
 	orders  *grpc.Server
+	rec     *fakerecommendation.Server
+	recs    *grpc.Server
+	recAddr string
 	logs    *logBuffer
 	spans   *tracetest.SpanRecorder
 	metrics *sdkmetric.ManualReader
@@ -79,6 +84,11 @@ type response struct {
 func serveCatalog(t *testing.T, addr string, c *fakecatalog.Server) (*grpc.Server, string) {
 	t.Helper()
 	return serve(t, addr, func(s *grpc.Server) { catalogv1.RegisterProductCatalogServiceServer(s, c) })
+}
+
+func serveRecommendation(t *testing.T, addr string, r *fakerecommendation.Server) (*grpc.Server, string) {
+	t.Helper()
+	return serve(t, addr, func(s *grpc.Server) { recommendationv1.RegisterRecommendationServiceServer(s, r) })
 }
 
 func serve(t *testing.T, addr string, register func(*grpc.Server)) (*grpc.Server, string) {
@@ -129,11 +139,14 @@ func start(t *testing.T, tracing bool, products []*catalogv1.Product) *env {
 	quiet := telemetry.Disabled()
 	e.order = fakeorder.New(cartv1.NewCartServiceClient(dial(t, cartAddr, quiet)), catalogv1.NewProductCatalogServiceClient(dial(t, e.addr, quiet)))
 	e.orders, orderAddr = serve(t, "127.0.0.1:0", func(s *grpc.Server) { orderv1.RegisterOrderServiceServer(s, e.order) })
+	e.rec = fakerecommendation.New(products)
+	e.recs, e.recAddr = serveRecommendation(t, "127.0.0.1:0", e.rec)
 	h, err := web.New(web.Services{
-		Catalog: catalog,
-		User:    userv1.NewUserServiceClient(dial(t, userAddr, providers)),
-		Cart:    cartv1.NewCartServiceClient(dial(t, cartAddr, providers)),
-		Order:   orderv1.NewOrderServiceClient(dial(t, orderAddr, providers)),
+		Catalog:        catalog,
+		User:           userv1.NewUserServiceClient(dial(t, userAddr, providers)),
+		Cart:           cartv1.NewCartServiceClient(dial(t, cartAddr, providers)),
+		Order:          orderv1.NewOrderServiceClient(dial(t, orderAddr, providers)),
+		Recommendation: recommendationv1.NewRecommendationServiceClient(dial(t, e.recAddr, providers)),
 	}, telemetry.NewLogger(e.logs, "frontend"), providers)
 	if err != nil {
 		t.Fatal(err)

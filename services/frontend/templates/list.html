@@ -5,14 +5,7 @@
 {{if .Total}}<p>{{.Total}}개</p>{{end}}
 </div>
 {{if .Products}}
-<ul class="shelves">
-{{range .Products}}<li data-product-id="{{.Id}}">
-<a href="/products/{{.Id}}">
-<span class="stand">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="" width="240" height="240">{{end}}</span>
-<span class="tag"><span class="name">{{.Name}}</span><span class="price">{{won .PriceKrw}}</span></span>
-</a>
-</li>
-{{end}}</ul>
+{{template "shelves" .Products}}
 {{if gt .Pages 1}}<nav class="pages" aria-label="쪽 이동">
 {{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">이전</a>{{else}}<span></span>{{end}}
 <span>{{.Page}} / {{.Pages}}</span>

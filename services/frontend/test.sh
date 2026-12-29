@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# frontend 전체 테스트: 단위·통합 테스트 후 런타임 이미지를 가짜 catalog, user, cart, order와 함께 띄워 확인한다.
+# frontend 전체 테스트: 단위·통합 테스트 후 런타임 이미지를 가짜 catalog, user, cart, order, recommendation과 함께 띄워 확인한다.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 id="frontend-test-$$"
-net="$id-net" catalog="$id-catalog" user="$id-user" cart="$id-cart" order="$id-order" web="$id-web"
+net="$id-net" catalog="$id-catalog" user="$id-user" cart="$id-cart" order="$id-order" rec="$id-recommendation" web="$id-web"
 tmp="$(mktemp -d)"
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then docker logs "$web" 2>&1 | tail -20 || true; fi
-  docker rm -f "$web" "$catalog" "$user" "$cart" "$order" "$id-unit" "$id-noaddr" >/dev/null 2>&1 || true
+  docker rm -f "$web" "$catalog" "$user" "$cart" "$order" "$rec" "$id-unit" "$id-noaddr" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   # 이번 실행의 이름만 지운다. 빌드 캐시는 남아 다음 실행이 빠르다.
   docker rmi "$id:unit" "$id:runtime" "$id:fakes" >/dev/null 2>&1 || true
@@ -38,7 +38,7 @@ echo "== 단위·통합 테스트와 런타임 이미지 검사를 동시에 실
 docker run --rm --name "$id-unit" "$id:unit" >"$tmp/unit" 2>&1 &
 unit=$!
 
-addresses=(CATALOG_ADDR=productcatalog:50051 USER_ADDR=user:50051 CART_ADDR=cart:50051 ORDER_ADDR=order:50051)
+addresses=(CATALOG_ADDR=productcatalog:50051 USER_ADDR=user:50051 CART_ADDR=cart:50051 ORDER_ADDR=order:50051 RECOMMENDATION_ADDR=recommendation:50051)
 for missing in "${addresses[@]}"; do
   others=()
   for a in "${addresses[@]}"; do [ "$a" = "$missing" ] || others+=(-e "$a"); done
@@ -53,6 +53,7 @@ fake "$catalog" productcatalog /fakecatalog
 fake "$user" user /fakeuser
 fake "$cart" cart /fakecart
 fake "$order" order /fakeorder -e CART_ADDR=cart:50051 -e CATALOG_ADDR=productcatalog:50051
+fake "$rec" recommendation /fakerecommendation
 # 수집기 주소는 일부러 없는 곳으로 둔다. 그래도 정상 동작해야 한다.
 docker run -d --name "$web" --network "$net" -p 127.0.0.1::8080 --memory 64m --read-only --cap-drop ALL \
   "${addresses[@]/#/--env=}" -e OTEL_EXPORTER_OTLP_ENDPOINT=http://no-collector:4317 \
@@ -142,10 +143,39 @@ expect 200 /products '' "${buyer_cookie[@]}" -m 1
 expect 503 /cart '요청 ID' "${buyer_cookie[@]}" -m 2
 docker unpause "$cart" >/dev/null
 
+# 추천이 응답하지 않거나(pause) 중단돼도(stop) 화면은 바로 열리고 영역만 없다. 첫 화면만 최대 500ms 기다린다.
+title='함께 보면 좋은 상품'
+without_recommendation() {
+  local path limit=0.9
+  for _ in 1 2 3 4; do
+    for path in /products/mug-white /cart; do
+      expect 200 "$path" '장바구니' -m "$limit"
+      if grep -qF "$title" "$tmp/body"; then fail "추천이 멈췄는데 $path에 영역이 보임"; fi
+      limit=0.4
+    done
+    sleep 1 # 다시 확인하는 간격(3초)을 넘겨서도 느려지지 않아야 한다.
+  done
+}
+with_recommendation() {
+  for _ in $(seq 50); do expect 200 /products/mug-white; grep -qF "$title" "$tmp/body" && break; sleep 0.2; done
+  expect 200 /products/mug-white "$title"
+  expect 200 /cart "$title"
+}
+with_recommendation
+docker pause "$rec" >/dev/null
+without_recommendation
+docker unpause "$rec" >/dev/null
+with_recommendation
+docker stop -t 1 "$rec" >/dev/null
+without_recommendation
+docker start "$rec" >/dev/null
+with_recommendation
+
 # grep -q는 먼저 끝나 docker logs를 SIGPIPE로 실패시킬 수 있어 파일로 받는다.
 docker logs "$web" >"$tmp/log" 2>&1
 grep -qF '"version":"test-sha"' "$tmp/log" || fail "버전 기록"
 grep -qF '"trace_id":"' "$tmp/log" || fail "trace_id 로그"
+grep -qF '"level":"WARN","msg":"recommendation request failed"' "$tmp/log" || fail "추천 실패 로그"
 for secret in "$email" "shopper-$$" "$password" "$token" "$guest" "$session" "$buyer" 203.0.113.77; do
   if grep -qF -- "$secret" "$tmp/log"; then fail "로그에 개인정보나 비밀 값이 남음"; fi
 done

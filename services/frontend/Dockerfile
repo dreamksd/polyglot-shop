@@ -11,13 +11,14 @@ FROM base AS source
 COPY services/frontend/go.mod services/frontend/go.sum ./
 RUN go mod download
 COPY protos /src/protos
-RUN for name in catalog user cart order; do \
+# recommendation이 catalog를 import하므로 모든 파일의 위치를 한 번에 알려준다.
+RUN set --; \
+    for name in catalog user cart order recommendation; do \
       file=shop/$name/v1/$name.proto package=polyglot-shop/frontend/internal/genproto/${name}v1; \
-      protoc -I /src/protos \
-        --go_out=. --go_opt=module=polyglot-shop/frontend --go_opt=M$file=$package \
-        --go-grpc_out=. --go-grpc_opt=module=polyglot-shop/frontend --go-grpc_opt=M$file=$package \
-        $file || exit 1; \
-    done
+      set -- "$@" --go_opt=M$file=$package --go-grpc_opt=M$file=$package $file; \
+    done; \
+    protoc -I /src/protos --go_out=. --go_opt=module=polyglot-shop/frontend \
+      --go-grpc_out=. --go-grpc_opt=module=polyglot-shop/frontend "$@"
 # 의존성을 미리 컴파일해 두면 소스만 바뀐 빌드가 빨라진다. 목록에서 빠져도 결과는 같다.
 RUN go build ./internal/genproto/... net/http html/template \
       go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp \
@@ -37,9 +38,9 @@ ARG GIT_SHA=dev
 RUN go build -ldflags="-s -w -X main.version=${GIT_SHA}" -o /out/frontend ./cmd/frontend
 
 FROM source AS build-fakes
-RUN mkdir /out && go build -o /out/ ./cmd/fakecatalog ./cmd/fakeuser ./cmd/fakecart ./cmd/fakeorder
+RUN mkdir /out && go build -o /out/ ./cmd/fakecatalog ./cmd/fakeuser ./cmd/fakecart ./cmd/fakeorder ./cmd/fakerecommendation
 
-# 화면 확인용 가짜 catalog, user, cart, order. 배포하지 않는다. 실행할 때 /fakecatalog처럼 이름을 준다.
+# 화면 확인용 가짜 catalog, user, cart, order, recommendation. 배포하지 않는다. 실행할 때 /fakecatalog처럼 이름을 준다.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS fakes
 COPY --from=build-fakes /out/ /
 

@@ -19,6 +19,7 @@ import (
 	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
 	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
+	recommendationv1 "polyglot-shop/frontend/internal/genproto/recommendationv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 	"polyglot-shop/frontend/internal/web"
@@ -74,7 +75,7 @@ func run(logger *slog.Logger) error {
 	defer stop()
 
 	// 하나라도 없으면 어떤 값이 빠졌는지 알리고 시작하지 않는다.
-	names := []string{"CATALOG_ADDR", "USER_ADDR", "CART_ADDR", "ORDER_ADDR"}
+	names := []string{"CATALOG_ADDR", "USER_ADDR", "CART_ADDR", "ORDER_ADDR", "RECOMMENDATION_ADDR"}
 	for _, name := range names {
 		if os.Getenv(name) == "" {
 			return errors.New(name + " is required")
@@ -98,10 +99,11 @@ func run(logger *slog.Logger) error {
 		conns[name] = conn
 	}
 	handler, err := web.New(web.Services{
-		Catalog: catalogv1.NewProductCatalogServiceClient(conns["CATALOG_ADDR"]),
-		User:    userv1.NewUserServiceClient(conns["USER_ADDR"]),
-		Cart:    cartv1.NewCartServiceClient(conns["CART_ADDR"]),
-		Order:   orderv1.NewOrderServiceClient(conns["ORDER_ADDR"]),
+		Catalog:        catalogv1.NewProductCatalogServiceClient(conns["CATALOG_ADDR"]),
+		User:           userv1.NewUserServiceClient(conns["USER_ADDR"]),
+		Cart:           cartv1.NewCartServiceClient(conns["CART_ADDR"]),
+		Order:          orderv1.NewOrderServiceClient(conns["ORDER_ADDR"]),
+		Recommendation: recommendationv1.NewRecommendationServiceClient(conns["RECOMMENDATION_ADDR"]),
 	}, logger, providers)
 	if err != nil {
 		return err

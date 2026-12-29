@@ -201,7 +201,11 @@ func (s *server) cartPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.render(w, r, http.StatusOK, "cart", page{Title: "장바구니", Data: d})
+	var ids []string
+	for _, l := range d.Lines {
+		ids = append(ids, l.ID)
+	}
+	s.render(w, r, http.StatusOK, "cart", page{Title: "장바구니", Data: d, Recommended: s.recommend.list(r.Context(), ids)})
 }
 
 func (s *server) addItem(w http.ResponseWriter, r *http.Request) {

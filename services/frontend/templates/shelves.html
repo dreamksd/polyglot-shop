@@ -1,0 +1,14 @@
+{{define "shelves"}}<ul class="shelves">
+{{range .}}<li data-product-id="{{.Id}}">
+<a href="/products/{{.Id}}">
+<span class="stand">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="" width="240" height="240">{{end}}</span>
+<span class="tag"><span class="name">{{.Name}}</span><span class="price">{{won .PriceKrw}}</span></span>
+</a>
+</li>
+{{end}}</ul>{{end}}
+
+{{define "recommended"}}{{if .}}<section class="recommended" aria-labelledby="recommended">
+<h2 id="recommended">함께 보면 좋은 상품</h2>
+{{template "shelves" .}}
+</section>
+{{end}}{{end}}

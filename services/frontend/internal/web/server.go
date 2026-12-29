@@ -24,6 +24,7 @@ import (
 	cartv1 "polyglot-shop/frontend/internal/genproto/cartv1"
 	catalogv1 "polyglot-shop/frontend/internal/genproto/catalogv1"
 	orderv1 "polyglot-shop/frontend/internal/genproto/orderv1"
+	recommendationv1 "polyglot-shop/frontend/internal/genproto/recommendationv1"
 	userv1 "polyglot-shop/frontend/internal/genproto/userv1"
 	"polyglot-shop/frontend/internal/telemetry"
 )
@@ -39,10 +40,11 @@ const (
 
 // Services는 화면이 부르는 뒤 서비스다.
 type Services struct {
-	Catalog catalogv1.ProductCatalogServiceClient
-	User    userv1.UserServiceClient
-	Cart    cartv1.CartServiceClient
-	Order   orderv1.OrderServiceClient
+	Catalog        catalogv1.ProductCatalogServiceClient
+	User           userv1.UserServiceClient
+	Cart           cartv1.CartServiceClient
+	Order          orderv1.OrderServiceClient
+	Recommendation recommendationv1.RecommendationServiceClient
 }
 
 type server struct {
@@ -50,6 +52,7 @@ type server struct {
 	user      userv1.UserServiceClient
 	cart      cartv1.CartServiceClient
 	order     orderv1.OrderServiceClient
+	recommend *recommender
 	log       *slog.Logger
 	templates map[string]*template.Template
 }
@@ -60,6 +63,8 @@ type page struct {
 	Query string
 	Data  any
 	Next  string // 로그인한 뒤 돌아올 주소. 비우면 render가 현재 화면으로 채운다.
+	// 추천 상품. 비어 있으면 영역을 숨긴다. 상품 상세와 장바구니 화면만 쓴다.
+	Recommended []*catalogv1.Product
 
 	// render가 채운다.
 	Account             account
@@ -88,10 +93,11 @@ type field struct{ Name, Value string }
 // New는 전체 HTTP 처리기를 만든다.
 func New(svc Services, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
 	s := &server{catalog: svc.Catalog, user: svc.User, cart: svc.Cart, order: svc.Order,
-		log: logger, templates: map[string]*template.Template{}}
+		recommend: &recommender{client: svc.Recommendation, log: logger},
+		log:       logger, templates: map[string]*template.Template{}}
 	for _, name := range []string{"list", "detail", "message", "auth", "cart", "checkout", "orders", "order"} {
 		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won}).
-			ParseFS(frontend.Assets, "templates/base.html", "templates/lines.html", "templates/"+name+".html")
+			ParseFS(frontend.Assets, "templates/base.html", "templates/lines.html", "templates/shelves.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -185,10 +191,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), catalogTimeout)
 	defer cancel()
+	recommended := make(chan []*catalogv1.Product, 1)
+	go func() { recommended <- s.recommend.list(ctx, []string{id}) }()
 	p, err := s.catalog.GetProduct(ctx, &catalogv1.GetProductRequest{Id: id})
 	switch status.Code(err) {
 	case codes.OK:
-		s.render(w, r, http.StatusOK, "detail", page{Title: p.GetName(), Data: p})
+		s.render(w, r, http.StatusOK, "detail", page{Title: p.GetName(), Data: p, Recommended: <-recommended})
 	case codes.NotFound, codes.InvalidArgument:
 		s.productNotFound(w, r)
 	default:
