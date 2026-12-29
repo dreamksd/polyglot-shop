@@ -129,11 +129,17 @@ has "$CTL/log" "systemctl --user enable --now polyglot-shop-deploy.timer polyglo
 for unit in {deploy,backup}.{service,timer}; do
   [[ -f $XDG_CONFIG_HOME/systemd/user/polyglot-shop-$unit ]] || fail "유닛이 없음: $unit"
 done
+[[ -f $XDG_CONFIG_HOME/systemd/user/polyglot-shop-loadtest.service && -f $root/loadtest/server.py && -f $root/loadtest/index.html ]] ||
+  fail "부하 테스트 페이지가 설치되지 않음"
+has "$CTL/log" "systemctl --user restart polyglot-shop-loadtest.service"
+equal "loadtest.env 권한" "$(stat -c %a "$root/loadtest.env")" 600
+grep -qE '^LOADTEST_PASSWORD=.{16,}$' "$root/loadtest.env" || fail "부하 테스트 비밀번호가 없음"
+if grep -qF "$(sed -n 's/^LOADTEST_PASSWORD=//p' "$root/loadtest.env")" "$work/out"; then fail "부하 테스트 비밀번호가 출력됨"; fi
 equal "백업 폴더 권한" "$(stat -c %a "$root/backups")" 700
-before=$(sha256sum "$root/.env")
+before=$(sha256sum "$root/.env" "$root/loadtest.env")
 "$here/install.sh" "$work/origin.git" >"$work/out" 2>&1 || fail "두 번째 install"
-equal "다시 설치해도 .env 유지" "$(sha256sum "$root/.env")" "$before"
-equal "설치가 임시 파일을 남기지 않음" "$(find "$root" -maxdepth 1 -name '.env.*')" ""
+equal "다시 설치해도 .env 유지" "$(sha256sum "$root/.env" "$root/loadtest.env")" "$before"
+equal "설치가 임시 파일을 남기지 않음" "$(find "$root" -maxdepth 1 -name '.*env.*' ! -name .env)" ""
 
 echo "== 설치가 도중에 끊김"
 # 새 deploy.sh가 놓였을 때는 notify.sh가 이미 있어야 한다.

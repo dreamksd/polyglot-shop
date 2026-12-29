@@ -20,6 +20,7 @@ from .shopper import Member, Shopper
 _CLEANUP_SECONDS = 7.5
 _MAX_FAILURE_RATE = 0.01
 _MAX_REASONS = 20
+_PROGRESS_SECONDS = 2
 
 
 def run(config: Config, stopping: Event, version: str = "dev", pause: tuple[float, float] = (1, 3)) -> dict:
@@ -59,10 +60,12 @@ def run(config: Config, stopping: Event, version: str = "dev", pause: tuple[floa
     environment = Environment(user_classes=classes, host=config.target_url)
     runner = environment.create_local_runner()
     began = time.monotonic()
+    shopping = {}
     if not stopping.is_set():
         # 한꺼번에 가입하지 않게 전체 시간의 10%, 최대 30초에 나눠 들어온다.
         runner.start(config.users, spawn_rate=max(1, config.users / max(1, min(30, config.duration_seconds / 10))))
-        stopping.wait(config.duration_seconds)
+        _watch(environment.stats, runner, session, stopping, began)
+        shopping = _numbers(environment.stats.total)
         stopping.set()
         deadline = time.monotonic() + _CLEANUP_SECONDS
         while session.shopping and time.monotonic() < deadline:
@@ -71,7 +74,26 @@ def run(config: Config, stopping: Event, version: str = "dev", pause: tuple[floa
     runner.quit()
     if unfinished:
         log.warn("장바구니를 비우지 못한 사용자가 있음", users=unfinished)
-    return _result(environment.stats, session, time.monotonic() - began)
+    # 모두가 한꺼번에 장바구니를 비우는 동안은 느려지므로, 그 전까지의 수치를 따로 남긴다.
+    return _result(environment.stats, session, time.monotonic() - began) | {"shopping": shopping}
+
+
+def _watch(stats, runner, session: Session, stopping: Event, began: float) -> None:
+    """끝날 때까지 기다리며 진행 상황을 남긴다. 부하 테스트 페이지가 읽는다."""
+    before, at = 0, began
+    end = began + session.config.duration_seconds
+    while (left := end - time.monotonic()) > 0 and not stopping.wait(min(left, _PROGRESS_SECONDS)):
+        total = stats.total  # 시작할 때 새로 만들어지므로 매번 다시 찾는다.
+        now, requests = time.monotonic(), total.num_requests
+        if now - at < _PROGRESS_SECONDS / 2:
+            continue  # 마지막 자투리는 짧아서 초당 요청 수가 튄다.
+        log.info(
+            "가상 트래픽 진행", seconds=round(now - began, 1), users=runner.user_count, requests=requests,
+            failures=total.num_failures, rps=round((requests - before) / (now - at), 1),
+            p95_ms=round(total.get_current_response_time_percentile(0.95) or 0),  # 최근 약 10초
+            orders=session.orders,
+        )
+        before, at = requests, now
 
 
 def _shop(shopper: Shopper, session: Session) -> None:

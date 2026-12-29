@@ -274,6 +274,21 @@ LOAD_USERS=30 LOAD_DURATION_SECONDS=600 ~/polyglot-shop-deploy/live/deploy/load.
 - 실행 중에 새 버전이 배포되어도 배포와 가상 트래픽 모두 계속된다. 서비스가 바뀌는 동안의 실패는 결과에 포함된다.
 - 대시보드의 요청 수와 주문 수에도 포함된다. 로그는 Loki에서 `{service="loadgenerator"}`로 본다.
 
+### 웹페이지에서 실행
+
+`http://<서버 IP>:8091`에서 동시 사용자(1~100명)와 시간(1~10분)을 골라 운영 쇼핑몰에 실행한다. 안에서는 위의 `load.sh prod run`을 쓰므로 제한과 정리가 같다. `install.sh`가 설치하고 부팅할 때 켜진다.
+
+```bash
+grep PASSWORD ~/polyglot-shop-deploy/loadtest.env    # 시작과 중지에 필요한 비밀번호
+systemctl --user restart polyglot-shop-loadtest      # loadtest.env를 고친 뒤
+journalctl --user -u polyglot-shop-loadtest -n 50
+```
+
+- 처음에는 이 컴퓨터에서만 열린다. 다른 기기에서도 보려면 `loadtest.env`의 `LOADTEST_HOST`를 `0.0.0.0`으로 바꾼다. 보는 것은 비밀번호 없이 된다.
+- 주문하는 회원은 용량과 관계없이 최대 5명이다. 가입 제한(IP마다 1시간 30회) 때문이며, 넘으면 비회원으로 쇼핑한다.
+- p95는 끝날 때 장바구니를 한꺼번에 비우는 요청을 뺀 값이다. CPU와 메모리는 서버 전체의 값이다.
+- 페이지 서버를 멈추면 실행 중인 시험도 멈추고 데이터를 지운다. 강제로 끝나 시험이 남았으면 페이지의 중지 단추가 `load.sh prod stop`을 실행한다.
+
 ## 비밀 값 교체
 
 비밀 값을 명령 인자, 저장소, 메신저에 적지 않는다.

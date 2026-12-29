@@ -56,6 +56,7 @@ jobs:
       - run: deploy/server/test_deploy.sh
       - run: deploy/server/test_backup.sh
       - run: deploy/test_load.sh
+      - run: python3 -m unittest discover -v -s deploy/server/loadtest
       - run: .github/scripts/test.sh
 
   services:

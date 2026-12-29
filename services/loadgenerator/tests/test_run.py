@@ -54,6 +54,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.exit_code(result), 0)
         state = self.shop.state()
         self.assertEqual(result["requests"], state["requests"])
+        self.assertTrue(progress_end := result["shopping"]["requests"])
+        self.assertLess(progress_end, result["requests"])  # 장바구니를 비우는 요청은 빠진다.
+        progress = [r for r in map(json.loads, self.logs.getvalue().splitlines()) if r["msg"] == "가상 트래픽 진행"]
+        self.assertIn(len(progress), (1, 2))  # 2초마다. 마지막 것은 끝나는 때와 겹칠 수 있다.
+        self.assertEqual((progress[0]["users"], progress[0]["failures"]), (6, 0))
+        self.assertTrue(0 < progress[0]["requests"] < result["requests"])
+        self.assertAlmostEqual(progress[0]["rps"], progress[0]["requests"] / progress[0]["seconds"], delta=progress[0]["rps"] * 0.05)
         self.assertEqual(result["orders"], state["orders"])
         self.assertEqual({(r["method"], r["route"]): r["requests"] for r in result["routes"]}, dict(self.shop.requests))
         self.assertEqual(set(self.shop.requests), {
@@ -88,7 +95,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(result["failures"], self.shop.statuses[503])
         self.assertEqual(self.reasons(result), {("/products/{id}", "상태 코드 503")})
         self.assertEqual(run.exit_code(result), 1)
-        warnings = [json.loads(line) for line in self.logs.getvalue().splitlines()]
+        warnings = [r for r in map(json.loads, self.logs.getvalue().splitlines()) if r["level"] == "WARN"]
         self.assertEqual(len(warnings), 5)
         self.assertRegex(warnings[0]["request_id"], r"^[0-9a-f]{32}$")
 
