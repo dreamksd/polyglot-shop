@@ -1,0 +1,9 @@
+[Unit]
+Description=polyglot-shop DB 백업
+
+[Service]
+Type=oneshot
+ExecStart=%h/polyglot-shop-deploy/bin/backup.sh
+# 실행 중인 배포를 기다리는 시간까지 포함한다. 넘으면 만들던 백업을 지우고 알린다.
+TimeoutStartSec=1h
+NoNewPrivileges=yes

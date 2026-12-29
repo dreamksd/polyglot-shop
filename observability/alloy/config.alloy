@@ -474,6 +474,13 @@ prometheus.exporter.blackbox "services" {
 	}
 
 	target {
+		name    = "recommendation"
+		address = "recommendation:50051"
+		module  = "grpc"
+		labels  = {"service" = "recommendation"}
+	}
+
+	target {
 		name    = "redis"
 		address = "redis:6379"
 		module  = "redis"

@@ -18,7 +18,7 @@ cat >"$work/bin/docker" <<'D'
 case "$1 ${2:-}" in
   "image ls") cat "$CTL/images" 2>/dev/null; exit 0 ;;
   "image rm") echo "rm $3" >>"$CTL/log"; exit 0 ;;
-  "compose version") exit 0 ;;
+  "compose version" | "ps -q") exit 0 ;;
   "volume inspect") [[ -e $CTL/volume ]]; exit ;;
   "compose "*) ;;
   *) exit 1 ;;
@@ -125,12 +125,23 @@ rm "$CTL/no-linger"
 equal ".env 권한" "$(stat -c %a "$root/.env")" 600
 if grep -q '_PASSWORD=$' "$root/.env"; then fail "빈 비밀번호가 남음"; fi
 if grep -qF "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$root/.env")" "$work/out"; then fail "비밀번호가 출력됨"; fi
-has "$CTL/log" "systemctl --user enable --now polyglot-shop-deploy.timer"
-[[ -f $XDG_CONFIG_HOME/systemd/user/polyglot-shop-deploy.timer ]] || fail "유닛이 없음"
+has "$CTL/log" "systemctl --user enable --now polyglot-shop-deploy.timer polyglot-shop-backup.timer"
+for unit in {deploy,backup}.{service,timer}; do
+  [[ -f $XDG_CONFIG_HOME/systemd/user/polyglot-shop-$unit ]] || fail "유닛이 없음: $unit"
+done
+equal "백업 폴더 권한" "$(stat -c %a "$root/backups")" 700
 before=$(sha256sum "$root/.env")
 "$here/install.sh" "$work/origin.git" >"$work/out" 2>&1 || fail "두 번째 install"
 equal "다시 설치해도 .env 유지" "$(sha256sum "$root/.env")" "$before"
 equal "설치가 임시 파일을 남기지 않음" "$(find "$root" -maxdepth 1 -name '.env.*')" ""
+
+echo "== 설치가 도중에 끊김"
+# 새 deploy.sh가 놓였을 때는 notify.sh가 이미 있어야 한다.
+mkdir "$work/partial" && cp -a "$here"/../../deploy "$here"/../../.env.example "$work/partial/"
+rm "$work/partial/deploy/server/deploy.sh" "${root:?}"/bin/*
+if "$work/partial/deploy/server/install.sh" "$work/origin.git" >"$work/out" 2>&1; then fail "deploy.sh 없이 설치됨"; fi
+equal "deploy.sh를 마지막에 바꿈" "$(cd "$root/bin" && echo *)" "backup.sh notify.sh"
+"$here/install.sh" "$work/origin.git" >"$work/out" 2>&1 || fail "다시 설치"
 
 echo "== git을 받지 못함"
 run 1
@@ -206,9 +217,20 @@ touch "$CTL/slow" && : >"$CTL/log"
 "$root/bin/deploy.sh" >"$work/first" 2>&1 &
 until [[ -e $CTL/started ]]; do sleep 0.05; done
 "$root/bin/deploy.sh" >"$work/out" 2>&1 || fail "동시 실행의 종료 코드"
-has "$work/out" "다른 배포가 실행 중"
+has "$work/out" "다른 배포나 백업이 실행 중"
 rm "$CTL/slow" && wait $!
 equal "다음 주기에 다시 시도해 성공" "$(current) $(ups)" "$v4 1"
+
+echo "== 중단된 복원이 남아 있음"
+publish && touch "$root/restoring"
+run 0
+equal "정리할 때까지 배포하지 않음" "$(ups) $(current)" "0 $v4"
+run 1 apply
+run 1 rollback
+equal "수동 명령도 거부" "$(ups) $(current)" "0 $v4"
+rm "$root/restoring"
+run 0
+equal "정리한 뒤 배포" "$(current)" "$version"
 
 echo "== 배포 도중 꺼짐"
 publish && v5=$version && touch "$CTL/crash"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 자동 배포를 이 사용자 계정에 설치한다. root가 필요 없고 다시 실행해도 안전하다.
+# 자동 배포와 DB 백업을 이 사용자 계정에 설치한다. root가 필요 없고 다시 실행해도 안전하다.
 #   deploy/server/install.sh [git 주소]
-# deploy.sh나 유닛 파일이 바뀌었을 때도 다시 실행한다. 기존 .env와 배포 기록은 바꾸지 않는다.
+# 이 폴더의 스크립트나 유닛 파일이 바뀌었을 때도 다시 실행한다. 기존 .env, 배포 기록, 백업은 바꾸지 않는다.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -15,8 +15,8 @@ for command in docker git curl flock systemctl; do
 done
 docker compose version >/dev/null || { echo "Docker Compose를 쓸 수 없습니다." >&2; exit 1; }
 
-mkdir -p "$root"/{bin,releases,configs} "$units"
-chmod 700 "$root"
+mkdir -p "$root"/{bin,releases,configs,backups} "$units"
+chmod 700 "$root" "$root/backups"
 
 if [[ ! -f $root/.env ]]; then
   if docker volume inspect polyglot-shop_postgres-data >/dev/null 2>&1; then
@@ -37,16 +37,26 @@ chmod 600 "$root/.env"
 git -C "$root/repo.git" config remote.origin.url "$repo"
 
 # 실행 중인 배포가 읽던 파일을 덮어쓰지 않도록 새 파일로 바꿔 끼운다.
-install -m 755 "$here/deploy.sh" "$root/bin/deploy.sh.new"
-mv "$root/bin/deploy.sh.new" "$root/bin/deploy.sh"
-install -m 644 "$here"/polyglot-shop-deploy.{service,timer} "$units/"
+# deploy.sh가 notify.sh를 읽으므로, 도중에 타이머가 돌거나 설치가 끊겨도 되게 deploy.sh를 마지막에 바꾼다.
+for script in notify.sh backup.sh deploy.sh; do
+  install -m 755 "$here/$script" "$root/bin/$script.new"
+  mv "$root/bin/$script.new" "$root/bin/$script"
+done
+install -m 644 "$here"/polyglot-shop-{deploy,backup}.{service,timer} "$units/"
 
 systemctl --user daemon-reload
-systemctl --user enable --now polyglot-shop-deploy.timer
+systemctl --user enable --now polyglot-shop-deploy.timer polyglot-shop-backup.timer
 
 # 로그아웃하거나 재부팅해도 사용자 타이머가 돌게 한다.
 if [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) != yes ]] &&
   ! loginctl enable-linger 2>/dev/null; then
-  echo "로그아웃하면 자동 배포가 멈춥니다. 한 번만 실행하세요: sudo loginctl enable-linger $(id -un)" >&2
+  echo "로그아웃하면 자동 배포와 백업이 멈춥니다. 한 번만 실행하세요: sudo loginctl enable-linger $(id -un)" >&2
+fi
+
+# DB가 떠 있는데 백업이 하나도 없으면 다음 04:00까지 기다리지 않는다.
+if [[ -z $("$root/bin/backup.sh" list 2>/dev/null) &&
+  -n $(docker ps -q --filter "label=com.docker.compose.project=${BACKUP_PROJECT:-polyglot-shop}" \
+    --filter label=com.docker.compose.service=postgres --filter health=healthy) ]]; then
+  "$root/bin/backup.sh" || echo "첫 백업에 실패했습니다. 원인을 고친 뒤 실행하세요: $root/bin/backup.sh" >&2
 fi
 echo "설치 완료. 기록 보기: journalctl --user -u polyglot-shop-deploy -f"
