@@ -11,7 +11,8 @@ root=$HOME/polyglot-shop-deploy
 keep=3
 reason=
 
-log() { echo "$*"; }
+# shellcheck source=deploy/server/notify.sh
+. "$root/bin/notify.sh"
 die() { echo "$*" >&2; exit 1; }
 
 # version_of <링크>. 링크가 없으면 빈 값
@@ -37,22 +38,6 @@ compose() {
       --env-file "$root/.env" --env-file "$dir/release.env" "${files[@]}" "$@"
   )
 }
-
-# send <제목> <버전 또는 빈 값> [이유]. 전송에 실패하면 1을 돌려준다. 웹훅이 비었으면 기록만 남긴다.
-send() {
-  local text="[$1] polyglot-shop${2:+ ${2:0:7}}${3:+ - $3}" url
-  log "$text"
-  url=$(sed -n 's/^DISCORD_WEBHOOK_URL=//p' "$root/.env" | tail -n 1 | tr -d "\"' \r")
-  [[ -n $url ]] || return 0
-  text=${text//[\"\\[:cntrl:]]/ } # JSON을 깨뜨리는 글자를 없앤다.
-  # 웹훅 주소는 비밀이므로 명령 인자가 아니라 표준 입력으로 넘긴다.
-  printf 'url = "%s"\n' "$url" |
-    curl -fsS -o /dev/null -m 10 --retry 2 -K - \
-      --json "{\"content\":\"${text:0:500}\",\"allowed_mentions\":{\"parse\":[]}}" 2>/dev/null ||
-    { log "Discord 알림 전송 실패"; return 1; }
-}
-# 알림을 보내지 못해도 배포에는 영향이 없다.
-notify() { send "$@" || true; }
 
 # 새 버전을 받지 못하는 동안의 기록: <처음 실패한 시각> <알렸으면 1> <PAUSE로 멈춘 시각 또는 0>
 load_delay() {
@@ -294,11 +279,14 @@ exec 9>"$root/lock"
 
 case ${1:-} in
   "")
-    flock -n 9 || { log "다른 배포가 실행 중"; exit 0; }
+    flock -n 9 || { log "다른 배포나 백업이 실행 중"; exit 0; }
+    # 복원이 강제로 끝났다면 DB가 바뀌는 중일 수 있다. 이 서비스가 끝난 뒤 backup.sh check가 정리한다.
+    [[ ! -e $root/restoring ]] || { log "중단된 복원을 정리할 때까지 배포하지 않음"; exit 0; }
     deploy
     ;;
   apply | rollback)
-    flock -w 900 9 || die "실행 중인 배포가 끝나지 않음"
+    flock -w 900 9 || die "실행 중인 배포나 백업이 끝나지 않음"
+    [[ ! -e $root/restoring ]] || die "중단된 복원이 남아 있음. 먼저 backup.sh check로 정리"
     "$@"
     ;;
   *) die "사용법: deploy.sh [apply | rollback [커밋]]" ;;
