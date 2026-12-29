@@ -39,7 +39,8 @@ case $1 in
 esac
 name=$project-loadgenerator # 이름이 같으면 만들지 못하므로 한 번에 하나만 실행된다.
 
-compose() { docker compose --progress quiet -p "$project" --project-directory "$dir" "${env_files[@]}" "${files[@]}" "$@"; }
+# prod의 files에는 모니터링이 없다. 그대로 두면 모니터링을 지우라는 안내(--remove-orphans)가 나온다.
+compose() { COMPOSE_IGNORE_ORPHANS=true docker compose --progress quiet -p "$project" --project-directory "$dir" "${env_files[@]}" "${files[@]}" "$@"; }
 
 # container <서비스>. 실행 중인 컨테이너 ID
 container() {
