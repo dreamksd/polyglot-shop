@@ -95,6 +95,8 @@ export class Instance {
       version: 'test-sha',
       signupLimitPerHour: 30,
       connectTimeoutMs: 30_000,
+      // 여러 서비스를 한꺼번에 띄워 CPU가 모자라면 운영의 제한 1.5초를 넘길 수 있다. 제한 자체는 outage.test.ts가 확인한다.
+      queryTimeoutMs: 30_000,
       now: () => i.clock,
       hasher: i.hasher,
       log: new Logger((line) => {
@@ -107,6 +109,9 @@ export class Instance {
     i.client = new grpc.Client(address, grpc.credentials.createInsecure());
     i.health = new grpc.Client(address, grpc.credentials.createInsecure());
     t.after(() => i.stop());
+    t.after(() => {
+      if (!t.passed) for (const line of i.logs) if (/"level":"(WARN|ERROR)"/.test(line)) process.stdout.write(line);
+    });
     await eventually('SERVING', async () => (await i.healthStatus()) === 'SERVING');
     return i;
   }
@@ -128,7 +133,7 @@ export class Instance {
         method.responseDeserialize,
         request,
         metadata,
-        { deadline: Date.now() + 10_000 },
+        { deadline: Date.now() + 40_000 },
         (err, value) => (err ? reject(err) : resolve(value as Res)),
       );
     });

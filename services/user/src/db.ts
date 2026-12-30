@@ -13,7 +13,8 @@ const RETRY_INTERVAL_MS = 500;
 const MIGRATION_TIMEOUT_MS = 60_000;
 // 여러 인스턴스가 동시에 시작해도 마이그레이션은 하나씩 실행한다.
 const MIGRATION_LOCK = 7_205_002;
-const QUERY_TIMEOUT_MS = 1500;
+/** 요청 하나가 DB 접속과 쿼리 각각을 기다리는 시간 */
+export const QUERY_TIMEOUT_MS = 1500;
 const PROBE_TIMEOUT_MS = 1000;
 
 /** DB에 닿지 못했거나 제때 답하지 않았다. 원인은 cause에 있다. */
@@ -28,8 +29,9 @@ export class Database {
     url: string,
     private readonly telemetry: Telemetry,
     log: Logger,
+    queryTimeoutMs = QUERY_TIMEOUT_MS,
   ) {
-    this.pool = newPool(url, 5, QUERY_TIMEOUT_MS);
+    this.pool = newPool(url, 5, queryTimeoutMs);
     // 쉬고 있던 연결이 끊기면 풀이 스스로 버리고 새로 만든다. 처리하지 않으면 프로세스가 죽는다.
     this.pool.on('error', (err) => log.warn('쉬던 DB 연결이 끊김', { error: describe(err) }));
     this.duration = telemetry.meter.createHistogram('db.client.operation.duration', {

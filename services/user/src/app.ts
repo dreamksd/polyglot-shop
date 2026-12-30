@@ -29,6 +29,7 @@ export interface Options {
   signupLimitPerHour: number;
   connectTimeoutMs: number; // 시작할 때 DB를 기다리는 최대 시간
   cleanupIntervalMs?: number;
+  queryTimeoutMs?: number;
   now: () => number;
   hasher: PasswordHasher;
   log: Logger;
@@ -51,7 +52,7 @@ export async function start(options: Options): Promise<App> {
     throw err;
   }
 
-  const db = new Database(databaseUrl, telemetry, log);
+  const db = new Database(databaseUrl, telemetry, log, options.queryTimeoutMs);
   const probe = new Probe(databaseUrl);
   const limiter = new AttemptLimiter(now);
   const users = new Users({ db, limiter, telemetry, now, hasher: options.hasher, signupLimitPerHour: options.signupLimitPerHour });

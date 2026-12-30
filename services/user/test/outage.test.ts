@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { suite, test, type TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { QUERY_TIMEOUT_MS } from '../src/db';
 import { DbProxy, eventually, Instance, newDatabase, PASSWORD, rejects, status } from './helpers';
 
-async function throughProxy(t: TestContext) {
-  const proxy = new DbProxy(await newDatabase(t));
+async function throughProxy(t: TestContext, url?: string) {
+  const proxy = new DbProxy(url ?? (await newDatabase(t)));
   await proxy.start();
   t.after(() => proxy.stop());
   return proxy;
@@ -38,14 +40,18 @@ void suite('DB 장애와 종료', { concurrency: true }, () => {
   });
 
   test('연결은 있는데 응답이 멈춰도 회복한다', async (t) => {
-    const proxy = await throughProxy(t);
-    const i = await Instance.start(t, proxy.url);
-    const s = await i.signUp('outage@test.invalid');
+    const url = await newDatabase(t);
+    const proxy = await throughProxy(t, url);
+    // 운영의 제한 시간을 그대로 쓴다. CPU가 모자라면 정상인 요청도 제한을 넘길 수 있으므로 준비는 다른 인스턴스로 한다.
+    const i = await Instance.start(t, proxy.url, { queryTimeoutMs: QUERY_TIMEOUT_MS });
+    const s = await (await Instance.start(t, url)).signUp('outage@test.invalid');
+    const found = () => i.getSession(s.sessionToken).then((user) => user, () => undefined);
+    await eventually('연결', async () => (await found()) !== undefined);
     proxy.frozen = true;
     await checkOutage(i, s.sessionToken);
     proxy.frozen = false;
     await eventually('SERVING', async () => (await i.healthStatus()) === 'SERVING');
-    assert.deepEqual(await i.getSession(s.sessionToken), s.user);
+    await eventually('조회', async () => isDeepStrictEqual(await found(), s.user));
   });
 
   test('DB가 멈춘 상태에서도 제때 종료한다', async (t) => {
