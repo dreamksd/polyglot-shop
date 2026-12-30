@@ -7,6 +7,7 @@
 
 import hmac
 import json
+import math
 import os
 import signal
 import subprocess
@@ -24,6 +25,36 @@ SECONDS = (30, 600)
 MEMBERS = 5  # 가입 제한(IP마다 1시간 30회)이 있어 주문하는 회원은 늘리지 않는다.
 MAX_HISTORY = 20
 RESULT_FIELDS = ("requests", "failures", "failure_rate", "p50_ms", "p95_ms", "p99_ms")
+
+
+# 서비스 연결도에 쓰는 최근 트래픽. 서비스는 지표를 15초마다 보내므로 그 세 배를 본다.
+WINDOW = "45s"
+SERVICES = ("frontend", "productcatalog", "user", "cart", "order", "recommendation", "postgres", "redis")
+RPC_NAMES = {"catalog": "productcatalog"}  # shop.<이름>.v1과 서비스 이름이 다른 것
+FAILED_RPC = "UNKNOWN|DEADLINE_EXCEEDED|UNIMPLEMENTED|INTERNAL|UNAVAILABLE|DATA_LOSS"  # 알림 규칙과 같다.
+
+
+def _queries() -> str:
+    """한 번에 묻도록 묶는다. kind로 구분하고, 받는 쪽은 rpc_method나 db_system_name으로 안다."""
+    rpc, http, db = (f"{name}_duration_seconds" for name in ("rpc_client_call", "http_server_request", "db_client_operation"))
+    parts = []
+    for source, by, failed in (
+        (rpc, "service, rpc_method", f'rpc_status_code=~"{FAILED_RPC}"'),
+        (http, "service", 'http_response_status_code=~"5.."'),
+        (db, "service, db_system_name", 'error_type!=""'),
+    ):
+        kind = source.split("_")[0]
+        parts.append((f"{kind}_rate", f"sum by ({by}) (rate({source}_count[{WINDOW}]))"))
+        parts.append((f"{kind}_failed", f"sum by ({by}) (rate({source}_count{{{failed}}}[{WINDOW}]))"))
+        buckets = f"sum by ({by}, le) (rate({source}_bucket[{WINDOW}]))"
+        if source == rpc:
+            by_target = f'label_replace({buckets}, "target", "$1", "rpc_method", "shop[.]([a-z]+)[.].*")'
+            buckets = f"sum by (service, target, le) ({by_target})"
+        parts.append((f"{kind}_p95", f"histogram_quantile(0.95, {buckets})"))
+    return " or ".join(f'label_replace({query}, "kind", "{kind}", "", "")' for kind, query in parts)
+
+
+QUERIES = _queries()
 
 
 class Refused(Exception):
@@ -55,6 +86,78 @@ class Machine:
         memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
         size, free = (int(memory[key].split()[0]) for key in ("MemTotal", "MemAvailable"))
         return {"cpu": round(max(0, cpu), 1), "memory": round(100 * (1 - free / size), 1)}
+
+
+class Map:
+    """서비스 사이의 트래픽과 컨테이너 상태. 보는 사람이 많아도 5초에 한 번만 조회한다."""
+
+    def __init__(self, project: str):
+        self.project = project
+        self.lock = threading.Lock()
+        self.cached = (0.0, b"")
+
+    def get(self) -> bytes:
+        with self.lock:
+            at, body = self.cached
+            if not body or time.monotonic() - at > 5:
+                body = json.dumps({"nodes": self._nodes(), "edges": self._edges()}, ensure_ascii=False).encode()
+                self.cached = (time.monotonic(), body)
+            return body
+
+    @staticmethod
+    def _docker(*args: str) -> str | None:
+        try:
+            done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return None if done.returncode else done.stdout
+
+    def _nodes(self) -> dict | None:
+        listed = self._docker(
+            "ps", "--filter", f"label=com.docker.compose.project={self.project}",
+            "--filter", "label=com.docker.compose.oneoff=False",
+            "--format", '{{.Label "com.docker.compose.service"}} {{.Status}}',
+        )
+        if listed is None:
+            return None
+        up = dict(line.split(" ", 1) for line in listed.splitlines() if " " in line)
+        return {
+            name: "down" if name not in up else "unhealthy" if "(unhealthy)" in up[name] or up[name].startswith("Restarting") else "up"
+            for name in SERVICES
+        }
+
+    def _edges(self) -> dict | None:
+        """{"보내는 쪽>받는 쪽": {rate, failed, p95_ms, calls}}. 지표를 읽지 못하면 None."""
+        # Prometheus는 포트를 열지 않으므로 컨테이너 안에서 묻는다.
+        answer = self._docker(
+            "exec", f"{self.project}-prometheus-1", "promtool", "query", "-o", "json", "instant", "http://127.0.0.1:9090", QUERIES
+        )
+        try:
+            samples = json.loads(answer or "")
+            edges = {}
+            for sample in samples:
+                labels, value = sample["metric"], float(sample["value"][1])
+                protocol, kind = labels["kind"].split("_")
+                source, call = labels["service"], ""
+                if protocol == "http":
+                    source, target = "visitor", labels["service"]
+                elif protocol == "db":
+                    target = {"postgresql": "postgres"}.get(labels["db_system_name"], labels["db_system_name"])
+                else:
+                    name = labels.get("target") or labels["rpc_method"].split(".")[1]
+                    target, call = RPC_NAMES.get(name, name), labels.get("rpc_method", "").rpartition("/")[2]
+                if not math.isfinite(value):
+                    continue  # 요청이 없으면 p95가 NaN이다.
+                edge = edges.setdefault(f"{source}>{target}", {"rate": 0.0, "failed": 0.0, "p95_ms": None, "calls": {}})
+                if kind == "p95":
+                    edge["p95_ms"] = round(value * 1000, 1)
+                    continue
+                edge[kind] = round(edge[kind] + value, 3)
+                if call and kind == "rate" and value > 0:
+                    edge["calls"][call] = round(value, 3)
+            return edges
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
 
 
 class Runner:
@@ -185,6 +288,7 @@ class Runner:
 
 class Handler(BaseHTTPRequestHandler):
     runner: Runner
+    map: Map
     password: bytes
     guessing = threading.Lock()
     timeout = 10
@@ -195,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, "text/html", (HERE / "index.html").read_bytes())
         elif path == "/api/state":
             self.reply(200, "application/json", self.runner.state())
+        elif path == "/api/map":
+            self.reply(200, "application/json", self.map.get())
         else:
             self.reply(404, "text/plain", b"not found")
 
@@ -273,6 +379,7 @@ def main() -> int:
     project = "polyglot-shop" if target == "prod" else "polyglot-shop-dev"
     history = Path(os.environ.get("LOADTEST_HISTORY") or ROOT / "loadtest/history.json")
     Handler.password = password.encode()
+    Handler.map = Map(project)
     Handler.runner = Runner([script, target], f"{project}-loadgenerator", history)
     server = ThreadingHTTPServer(
         (os.environ.get("LOADTEST_HOST", "127.0.0.1"), int(os.environ.get("LOADTEST_PORT", "8091"))), Handler

@@ -28,13 +28,26 @@ result
 echo "정리: 가상 회원 5명"
 """
 
+DOCKER = r"""#!/bin/sh
+case "$1 $2" in
+  "ps -q") [ ! -e "$CTL/outside" ] || echo abc ;;
+  "ps --filter") cat "$CTL/containers" ;;
+  "exec polyglot-shop-prometheus-1") echo x >>"$CTL/asked"; cat "$CTL/metrics" ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+def sample(value, **labels):
+    return {"metric": labels, "value": [1, str(value)]}
+
 
 class PageTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
-        for name, text in (("load.sh", FAKE), ("docker", '#!/bin/sh\n[ ! -e "$CTL/outside" ] || echo abc\n')):
+        for name, text in (("load.sh", FAKE), ("docker", DOCKER)):
             (self.dir / name).write_text(text)
             (self.dir / name).chmod(0o755)
         self.serve()
@@ -153,6 +166,42 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.post("/api/stop"), 200)
         self.assertTrue(self.calls()[-1].startswith("prod stop"))
         self.assertFalse(self.state()["outside"])
+
+    def map(self):
+        with urllib.request.urlopen(self.url + "/api/map", timeout=5) as r:
+            return json.load(r)
+
+    def test_map(self):
+        catalog, cart = "shop.catalog.v1.ProductCatalogService", "shop.cart.v1.CartService"
+        (self.dir / "metrics").write_text(json.dumps([
+            sample(5, kind="http_rate", service="frontend"),
+            sample(0.0123, kind="http_p95", service="frontend"),
+            sample(2, kind="rpc_rate", service="frontend", rpc_method=f"{catalog}/ListProducts"),
+            sample(1.5, kind="rpc_rate", service="frontend", rpc_method=f"{catalog}/GetProduct"),
+            sample(0.5, kind="rpc_failed", service="frontend", rpc_method=f"{catalog}/GetProduct"),
+            sample(0.02, kind="rpc_p95", service="frontend", target="catalog"),
+            sample(0, kind="rpc_rate", service="order", rpc_method=f"{cart}/GetCart"),
+            sample("NaN", kind="rpc_p95", service="order", target="cart"),
+            sample(3, kind="db_rate", service="user", db_system_name="postgresql"),
+            sample(4, kind="db_rate", service="cart", db_system_name="redis"),
+        ]))
+        (self.dir / "containers").write_text(
+            "frontend Up 2 hours (healthy)\ncart Up 2 hours (unhealthy)\nuser Restarting (1) 3 seconds ago\nredis Up 1 second (health: starting)\n")
+        got = self.map()
+        self.assertEqual(got["edges"], {
+            "visitor>frontend": {"rate": 5, "failed": 0, "p95_ms": 12.3, "calls": {}},
+            "frontend>productcatalog": {"rate": 3.5, "failed": 0.5, "p95_ms": 20, "calls": {"ListProducts": 2, "GetProduct": 1.5}},
+            "order>cart": {"rate": 0, "failed": 0, "p95_ms": None, "calls": {}},
+            "user>postgres": {"rate": 3, "failed": 0, "p95_ms": None, "calls": {}},
+            "cart>redis": {"rate": 4, "failed": 0, "p95_ms": None, "calls": {}},
+        })
+        self.assertEqual({n for n, s in got["nodes"].items() if s == "down"}, {"productcatalog", "order", "recommendation", "postgres"})
+        self.assertEqual([got["nodes"][n] for n in ("frontend", "redis", "cart", "user")], ["up", "up", "unhealthy", "unhealthy"])
+        self.map()
+        self.assertEqual((self.dir / "asked").read_text(), "x\n", "5초 안에는 다시 묻지 않음")
+
+    def test_map_without_monitoring(self):
+        self.assertEqual(self.map(), {"nodes": None, "edges": None})
 
     def test_short_password_is_refused(self):
         for password in ("", "7chars!"):
