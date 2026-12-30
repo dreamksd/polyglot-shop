@@ -49,6 +49,24 @@ get /products -G --data-urlencode 'q=<script>'
 { [[ $code == 200 ]] && has '&lt;script&gt;' && ! has '<script>'; } || fail "검색어를 이스케이프하지 않음: $code"
 ok "검색: 결과 있음, 결과 없음, 특수문자"
 
+# --- 조건과 정렬. 가격은 상품 데이터에서 바뀔 수 있으므로 순서만 본다.
+prices() { sed -n 's/.*class="price">\([0-9,]*\)원.*/\1/p' "$tmp/body" | tr -d ,; }
+get /products -G --data-urlencode 'category=주방'
+[[ $code == 200 && $(ids | sort | xargs) == "glass-tumbler linen-apron mug-white wood-tray" ]] || fail "주방 상품이 다름: $(ids | xargs)"
+get /products -G --data-urlencode 'category=주방' --data-urlencode 'brand=하루그릇' -d price=under-20000 -d sort=price-desc
+[[ $code == 200 && $(ids | xargs) == "glass-tumbler mug-white" ]] || fail "조건을 함께 적용한 결과가 다름: $(ids | xargs)"
+total=0
+for band in under-20000 20000-30000 over-30000; do
+  get "/products?price=$band"
+  total=$((total + $(ids | wc -l)))
+done
+[[ $total == 12 ]] || fail "가격 구간의 합이 12개가 아님: $total"
+get '/products?sort=price-asc'
+[[ $(prices | wc -l) == 12 && $(prices) == "$(prices | sort -n)" ]] || fail "낮은가격순이 아님: $(prices | xargs)"
+get '/products?sort=price-desc'
+[[ $(prices | wc -l) == 12 && $(prices) == "$(prices | sort -nr)" ]] || fail "높은가격순이 아님: $(prices | xargs)"
+ok "조건과 정렬: 카테고리, 브랜드, 가격, 낮은가격순, 높은가격순"
+
 # --- 없는 상품
 get /products/none
 { [[ $code == 404 ]] && has '상품을 찾을 수 없습니다'; } || fail "없는 상품 응답 $code"

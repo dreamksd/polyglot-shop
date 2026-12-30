@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -174,6 +176,128 @@ func TestListProducts(t *testing.T) {
 	}
 }
 
+func facets(fs []*catalogv1.Facet) string {
+	out := make([]string, len(fs))
+	for i, f := range fs {
+		out[i] = fmt.Sprintf("%s=%d", f.Name, f.Count)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestFilters(t *testing.T) {
+	c := running(t).catalog
+	const (
+		allCategories = "인테리어=4,주방=4,문구=2,패션=2"
+		allBrands     = "올담=3,하루그릇=3,나무결=2,사각사각=2,온도담=2"
+	)
+	tests := []struct {
+		name               string
+		req                *catalogv1.ListProductsRequest
+		ids                string
+		total              int32
+		categories, brands string
+	}{
+		{"쪽과 무관한 개수", &catalogv1.ListProductsRequest{Limit: 1}, "brass-pen", 12, allCategories, allBrands},
+		{"카테고리", &catalogv1.ListProductsRequest{Category: "주방"},
+			"glass-tumbler,linen-apron,mug-white,wood-tray", 4, allCategories, "하루그릇=2,나무결=1,올담=1"},
+		{"브랜드", &catalogv1.ListProductsRequest{Brand: "올담"},
+			"canvas-bag,knit-scarf,linen-apron", 3, "패션=2,주방=1", allBrands},
+		{"일부만 같은 이름", &catalogv1.ListProductsRequest{Category: "주"}, "", 0, allCategories, ""},
+		{"최소 가격은 포함", &catalogv1.ListProductsRequest{MinPriceKrw: 39000},
+			"desk-lamp,knit-scarf", 2, "인테리어=1,패션=1", "온도담=1,올담=1"},
+		{"최대 가격은 포함", &catalogv1.ListProductsRequest{MaxPriceKrw: 12000},
+			"mug-white,paper-notebook", 2, "문구=1,주방=1", "사각사각=1,하루그릇=1"},
+		{"최소가 최대보다 큼", &catalogv1.ListProductsRequest{MinPriceKrw: 30000, MaxPriceKrw: 20000}, "", 0, "", ""},
+		{"int64 최댓값", &catalogv1.ListProductsRequest{MinPriceKrw: math.MaxInt64}, "", 0, "", ""},
+		{"조건 여러 개", &catalogv1.ListProductsRequest{Category: "주방", Brand: "하루그릇", MaxPriceKrw: 15000},
+			"mug-white", 1, "주방=1", "하루그릇=1"},
+		{"검색어와 조건", &catalogv1.ListProductsRequest{Query: "도자기", Category: "주방"},
+			"mug-white", 1, "인테리어=1,주방=1", "하루그릇=1"},
+		{"따옴표", &catalogv1.ListProductsRequest{Brand: "' OR '1'='1"}, "", 0, "", allBrands},
+		{"100자", &catalogv1.ListProductsRequest{Category: strings.Repeat("가", 100)}, "", 0, allCategories, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := c.ListProducts(t.Context(), tt.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ids(r.Products); got != tt.ids || r.Total != tt.total {
+				t.Errorf("ids=%q total=%d, 기대 ids=%q total=%d", got, r.Total, tt.ids, tt.total)
+			}
+			if got := facets(r.Categories); got != tt.categories {
+				t.Errorf("categories=%q, 기대 %q", got, tt.categories)
+			}
+			if got := facets(r.Brands); got != tt.brands {
+				t.Errorf("brands=%q, 기대 %q", got, tt.brands)
+			}
+		})
+	}
+}
+
+func TestSort(t *testing.T) {
+	c := running(t).catalog
+	const (
+		popular = catalogv1.ProductSort_PRODUCT_SORT_POPULAR
+		asc     = catalogv1.ProductSort_PRODUCT_SORT_PRICE_ASC
+		desc    = catalogv1.ProductSort_PRODUCT_SORT_PRICE_DESC
+	)
+	hundred := slices.Repeat([]string{"wood-tray"}, 100)
+	for name, tt := range map[string]struct {
+		req *catalogv1.ListProductsRequest
+		ids string
+	}{
+		"낮은 가격":     {&catalogv1.ListProductsRequest{Sort: asc, Limit: 3}, "paper-notebook,mug-white,glass-tumbler"},
+		"높은 가격":     {&catalogv1.ListProductsRequest{Sort: desc, Limit: 3}, "desk-lamp,knit-scarf,wall-clock"},
+		"인기":        {&catalogv1.ListProductsRequest{Sort: popular, Limit: 4, PopularIds: []string{"wood-tray", "none", "desk-lamp", "wood-tray"}}, "wood-tray,desk-lamp,brass-pen,canvas-bag"},
+		"인기 다음 쪽":   {&catalogv1.ListProductsRequest{Sort: popular, Limit: 2, Offset: 1, PopularIds: []string{"wood-tray", "desk-lamp"}}, "desk-lamp,brass-pen"},
+		"인기 목록 없음":  {&catalogv1.ListProductsRequest{Sort: popular, Limit: 2}, "brass-pen,canvas-bag"},
+		"인기 100개":   {&catalogv1.ListProductsRequest{Sort: popular, Limit: 2, PopularIds: hundred}, "wood-tray,brass-pen"},
+		"다른 정렬의 인기": {&catalogv1.ListProductsRequest{Limit: 2, PopularIds: hundred}, "brass-pen,canvas-bag"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := c.ListProducts(t.Context(), tt.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ids(r.Products); got != tt.ids {
+				t.Errorf("ids=%q, 기대 %q", got, tt.ids)
+			}
+		})
+	}
+}
+
+// 이전 버전처럼 brand 없이 넣은 상품도 조회되고, 빈 이름은 facet에 나오지 않는다.
+func TestProductWithoutBrand(t *testing.T) {
+	c := running(t).catalog
+	conn, err := pgx.Connect(t.Context(), databaseURL(t).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	defer conn.Exec(context.Background(), "DELETE FROM products WHERE id = 'a-old'")
+	if _, err := conn.Exec(t.Context(), `INSERT INTO products (id, name, category, price_krw, image_path, description)
+		VALUES ('a-old', '이전 상품', '', 12000, '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, sort := range []catalogv1.ProductSort{
+		catalogv1.ProductSort_PRODUCT_SORT_PRICE_ASC, catalogv1.ProductSort_PRODUCT_SORT_PRICE_DESC,
+	} {
+		r, err := c.ListProducts(t.Context(), &catalogv1.ListProductsRequest{
+			MinPriceKrw: 12000, MaxPriceKrw: 12000, Sort: sort,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(r.Products); got != "a-old,mug-white" || r.Total != 2 { // 가격이 같으면 id 순서
+			t.Errorf("%v: ids=%q total=%d", sort, got, r.Total)
+		}
+		if got := facets(r.Categories) + " " + facets(r.Brands); got != "주방=1 하루그릇=1" {
+			t.Errorf("facet = %q", got)
+		}
+	}
+}
+
 func TestSearchDescription(t *testing.T) {
 	c := running(t).catalog
 	p, err := c.GetProduct(t.Context(), &catalogv1.GetProductRequest{Id: "desk-lamp"})
@@ -201,13 +325,22 @@ func TestInvalidArguments(t *testing.T) {
 		}
 	}
 	tests := map[string]func(context.Context) error{
-		"limit=101": list(&catalogv1.ListProductsRequest{Limit: 101}),
-		"limit=-1":  list(&catalogv1.ListProductsRequest{Limit: -1}),
-		"offset=-1": list(&catalogv1.ListProductsRequest{Offset: -1}),
-		"101자 검색어":  list(&catalogv1.ListProductsRequest{Query: strings.Repeat("가", 101)}),
-		"NUL 검색어":   list(&catalogv1.ListProductsRequest{Query: "a\x00b"}),
-		"101개 id":   batch(make([]string, 101)),
-		"NUL 묶음 id": batch([]string{"a\x00"}),
+		"limit=101":  list(&catalogv1.ListProductsRequest{Limit: 101}),
+		"limit=-1":   list(&catalogv1.ListProductsRequest{Limit: -1}),
+		"offset=-1":  list(&catalogv1.ListProductsRequest{Offset: -1}),
+		"101자 검색어":   list(&catalogv1.ListProductsRequest{Query: strings.Repeat("가", 101)}),
+		"NUL 검색어":    list(&catalogv1.ListProductsRequest{Query: "a\x00b"}),
+		"101자 카테고리":  list(&catalogv1.ListProductsRequest{Category: strings.Repeat("가", 101)}),
+		"NUL 카테고리":   list(&catalogv1.ListProductsRequest{Category: "a\x00"}),
+		"101자 브랜드":   list(&catalogv1.ListProductsRequest{Brand: strings.Repeat("가", 101)}),
+		"NUL 브랜드":    list(&catalogv1.ListProductsRequest{Brand: "a\x00"}),
+		"음수 최소 가격":   list(&catalogv1.ListProductsRequest{MinPriceKrw: -1}),
+		"음수 최대 가격":   list(&catalogv1.ListProductsRequest{MaxPriceKrw: -1}),
+		"모르는 정렬":     list(&catalogv1.ListProductsRequest{Sort: 99}),
+		"101개 인기 id": list(&catalogv1.ListProductsRequest{PopularIds: make([]string, 101)}),
+		"NUL 인기 id":  list(&catalogv1.ListProductsRequest{PopularIds: []string{"a\x00"}}),
+		"101개 id":    batch(make([]string, 101)),
+		"NUL 묶음 id":  batch([]string{"a\x00"}),
 		"NUL 상세 id": func(ctx context.Context) error {
 			_, err := c.GetProduct(ctx, &catalogv1.GetProductRequest{Id: "a\x00"})
 			return err
@@ -228,7 +361,7 @@ func TestGetProduct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Id != "mug-white" || p.Name != "화이트 머그컵" || p.Category != "주방" ||
+	if p.Id != "mug-white" || p.Name != "화이트 머그컵" || p.Category != "주방" || p.Brand != "하루그릇" ||
 		p.PriceKrw != 12000 || p.ImagePath != "/static/products/mug-white.svg" || p.Description == "" {
 		t.Errorf("상품 = %v", p)
 	}

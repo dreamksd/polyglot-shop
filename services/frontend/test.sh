@@ -67,6 +67,8 @@ docker exec "$web" /frontend healthcheck || fail "healthcheck"
 expect 302 /
 expect 200 /products 'data-product-id="mug-white"'
 expect 200 /products/mug-white '12,000원'
+expect 200 '/products?category=%EC%A3%BC%EB%B0%A9&price=under-20000&sort=price-desc' '<b>2</b>개'
+expect 200 /static/icons/cart.svg '<svg'
 expect 404 /products/none '상품을 찾을 수 없습니다'
 expect 200 /static/products/mug-white.svg '<svg'
 grep -qi '^content-type: image/svg+xml' "$tmp/head" || fail "SVG Content-Type"
@@ -127,7 +129,7 @@ order_form=(-d "idempotency_key=$(hidden idempotency_key)")
 expect 409 /orders '가격이나 장바구니가 바뀌었습니다' "${order_form[@]}" -d expected_total=1 "${buyer_cookie[@]}"
 docker stop -t 1 "$order" >/dev/null
 expect 503 /orders '주문이 접수되었는지' "${order_form[@]}" -d expected_total=36000 "${buyer_cookie[@]}"
-expect 200 /products '' "${buyer_cookie[@]}" -m 1
+expect 200 /products 'data-product-id="mug-white"' "${buyer_cookie[@]}" -m 1
 docker start "$order" >/dev/null
 for _ in $(seq 50); do [ "$(curl -s -o /dev/null -w '%{http_code}' "${buyer_cookie[@]}" "$url/orders")" = 200 ] && break; sleep 0.2; done
 expect 303 /orders '' "${order_form[@]}" -d expected_total=36000 "${buyer_cookie[@]}"

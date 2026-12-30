@@ -193,6 +193,43 @@ class OrdersTest {
         }
     }
 
+    /** 상품마다 주문 하나를 만든다. sales는 (상품, 수량) 목록이다. */
+    private static void sell(Shop shop, String age, String sales) throws Exception {
+        shop.sql("""
+                WITH sold AS (SELECT gen_random_uuid() AS id, product_id, quantity FROM (%s) s (product_id, quantity)),
+                created AS (
+                    INSERT INTO orders (id, user_id, idempotency_key, status, total_krw, created_at)
+                    SELECT id, gen_random_uuid(), gen_random_uuid(), 'PLACED', 0, now() - interval '%s' FROM sold
+                )
+                INSERT INTO order_items (order_id, position, product_id, name, unit_price_krw, quantity)
+                SELECT id, 1, product_id, product_id, 0, quantity FROM sold""".formatted(sales, age));
+    }
+
+    @Test
+    @DisplayName("인기 상품은 최근 30일 판매 수량이 많은 순서이고, 같으면 상품 ID 순서다")
+    void bestSellers() throws Exception {
+        try (var shop = new Shop()) {
+            assertEquals(List.of(), shop.bestSellers(0));
+            sell(shop, "30 days 1 minute", "VALUES ('old', 100), ('mug', 100)");
+            assertEquals(List.of(), shop.bestSellers(0));
+            sell(shop, "29 days 23 hours 59 minutes", "VALUES ('mug', 2), ('cup', 5), ('bag', 5)");
+            sell(shop, "1 minute", "VALUES ('mug', 2), ('mug', 2), ('pen', 1)");
+            assertEquals(List.of("mug", "bag", "cup", "pen"), shop.bestSellers(0));
+            assertEquals(List.of("mug", "bag"), shop.bestSellers(2));
+        }
+    }
+
+    @Test
+    @DisplayName("인기 상품 수는 기본 20개, 최대 100개이고 벗어나면 INVALID_ARGUMENT")
+    void bestSellersLimit() throws Exception {
+        try (var shop = new Shop()) {
+            sell(shop, "1 day", "SELECT 'p' || n, 1 FROM generate_series(100, 200) n");
+            assertEquals(20, shop.bestSellers(0).size());
+            assertEquals(100, shop.bestSellers(100).size());
+            for (int bad : List.of(-1, 101)) fails(Code.INVALID_ARGUMENT, () -> shop.bestSellers(bad));
+        }
+    }
+
     @Test
     @DisplayName("주문하는 사이 담은 상품은 장바구니에 남는다")
     void keepsItemsAddedMeanwhile() throws Exception {

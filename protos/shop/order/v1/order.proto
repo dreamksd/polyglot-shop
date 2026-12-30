@@ -17,6 +17,8 @@ service OrderService {
   rpc GetOrder(GetOrderRequest) returns (Order);
   // 최신순.
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
+  // 최근 30일 동안 많이 팔린 상품. 판매 수량 내림차순, product_id 오름차순. 회원 정보는 담지 않는다.
+  rpc ListBestSellers(ListBestSellersRequest) returns (ListBestSellersResponse);
 }
 
 enum OrderStatus {
@@ -59,4 +61,12 @@ message ListOrdersRequest {
 message ListOrdersResponse {
   repeated Order orders = 1;
   int32 total = 2;  // 전체 주문 수
+}
+
+message ListBestSellersRequest {
+  int32 limit = 1;  // 0이면 20, 최대 100
+}
+
+message ListBestSellersResponse {
+  repeated string product_ids = 1;
 }

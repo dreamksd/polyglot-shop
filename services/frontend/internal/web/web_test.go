@@ -533,7 +533,7 @@ func TestMetricCardinality(t *testing.T) {
 	for i := range 5 {
 		e.do("GET", fmt.Sprintf("/products/none-%d", i), "Host", fmt.Sprintf("evil-%d.example", i))
 		e.get(fmt.Sprintf("/wrong/%d", i))
-		e.do(fmt.Sprintf("ODD%d", i), "/products")
+		e.do(fmt.Sprintf("ODDMETHOD%d", i), "/products")
 	}
 	e.get("/products?q=" + url.QueryEscape("비밀검색어"))
 	e.get("/static/style.css")
@@ -542,7 +542,7 @@ func TestMetricCardinality(t *testing.T) {
 
 	rm := e.collect()
 	dump := e.metricDump()
-	for _, bad := range []string{"evil-", "none-", "wrong", "ODD", "비밀검색어", "healthz", "style.css"} {
+	for _, bad := range []string{"evil-", "none-", "wrong", "ODDMETHOD", "비밀검색어", "healthz", "style.css"} {
 		if strings.Contains(dump, bad) {
 			t.Errorf("지표에 %q가 남았다", bad)
 		}

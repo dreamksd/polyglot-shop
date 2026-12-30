@@ -180,7 +180,8 @@ func (s *server) orderPage(w http.ResponseWriter, r *http.Request) {
 	o, err := s.order.GetOrder(ctx, &orderv1.GetOrderRequest{UserId: userID, OrderId: id})
 	switch status.Code(err) {
 	case codes.OK:
-		s.render(w, r, http.StatusOK, "order", page{Title: "주문 상세", Data: viewOrder(o)})
+		s.render(w, r, http.StatusOK, "order", page{Title: "주문 상세", Data: viewOrder(o),
+			Crumbs: []crumb{{"주문 내역", "/orders"}, {Name: "주문 상세"}}})
 	case codes.NotFound, codes.InvalidArgument:
 		s.orderNotFound(w, r)
 	default:

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +52,7 @@ type server struct {
 	cart      cartv1.CartServiceClient
 	order     orderv1.OrderServiceClient
 	recommend *recommender
+	popular   *bestSellers
 	log       *slog.Logger
 	templates map[string]*template.Template
 }
@@ -62,7 +62,10 @@ type page struct {
 	Title string
 	Query string
 	Data  any
-	Next  string // 로그인한 뒤 돌아올 주소. 비우면 render가 현재 화면으로 채운다.
+	Menu  string // 위쪽 메뉴에서 지금 보고 있는 항목
+	// 이동 경로에서 홈 다음에 오는 화면. 비우면 render가 제목으로 채운다.
+	Crumbs []crumb
+	Next   string // 로그인한 뒤 돌아올 주소. 비우면 render가 현재 화면으로 채운다.
 	// 추천 상품. 비어 있으면 영역을 숨긴다. 상품 상세와 장바구니 화면만 쓴다.
 	Recommended []*catalogv1.Product
 
@@ -71,12 +74,7 @@ type page struct {
 	LoginURL, SignUpURL string
 }
 
-type listData struct {
-	Products         []*catalogv1.Product
-	Total            int
-	Page, Pages      int
-	PrevURL, NextURL string
-}
+type crumb struct{ Name, URL string }
 
 type messageData struct {
 	Heading, Text string
@@ -94,9 +92,10 @@ type field struct{ Name, Value string }
 func New(svc Services, logger *slog.Logger, p telemetry.Providers) (http.Handler, error) {
 	s := &server{catalog: svc.Catalog, user: svc.User, cart: svc.Cart, order: svc.Order,
 		recommend: &recommender{client: svc.Recommendation, log: logger},
+		popular:   &bestSellers{client: svc.Order, log: logger},
 		log:       logger, templates: map[string]*template.Template{}}
 	for _, name := range []string{"list", "detail", "message", "auth", "cart", "checkout", "orders", "order"} {
-		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won}).
+		t, err := template.New("base.html").Funcs(template.FuncMap{"won": won, "menu": menu, "category": categoryURL}).
 			ParseFS(frontend.Assets, "templates/base.html", "templates/lines.html", "templates/shelves.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -138,51 +137,6 @@ func New(svc Services, logger *slog.Logger, p telemetry.Providers) (http.Handler
 	return s.middleware(csrf.Handler(s.withAccount(mux)), p), nil
 }
 
-func (s *server) list(w http.ResponseWriter, r *http.Request) {
-	query := cleanQuery(r.URL.Query().Get("q"))
-	if utf8.RuneCountInString(query) > maxQueryRunes {
-		s.message(w, r, http.StatusBadRequest, messageData{
-			Heading: "검색어가 너무 깁니다", Text: "검색어를 100자 이내로 줄여서 다시 찾아보세요."})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), catalogTimeout)
-	defer cancel()
-
-	current := parsePage(r.URL.Query().Get("page"))
-	res, err := s.fetch(ctx, query, current)
-	if err == nil {
-		// 마지막 쪽을 넘어가면 마지막 쪽을 보여준다.
-		if last := pageCount(res.GetTotal(), pageSize); current > last {
-			current = last
-			if res.GetTotal() > 0 {
-				res, err = s.fetch(ctx, query, current)
-			}
-		}
-	}
-	if err != nil {
-		s.catalogError(w, r, err)
-		return
-	}
-
-	data := listData{Products: res.GetProducts(), Total: int(res.GetTotal()), Page: current, Pages: pageCount(res.GetTotal(), pageSize)}
-	if current > 1 {
-		data.PrevURL = listURL(query, current-1)
-	}
-	if current < data.Pages {
-		data.NextURL = listURL(query, current+1)
-	}
-	title := "전체 상품"
-	if query != "" {
-		title = "‘" + query + "’ 검색 결과"
-	}
-	s.render(w, r, http.StatusOK, "list", page{Title: title, Query: query, Data: data})
-}
-
-func (s *server) fetch(ctx context.Context, query string, page int) (*catalogv1.ListProductsResponse, error) {
-	return s.catalog.ListProducts(ctx, &catalogv1.ListProductsRequest{
-		Query: query, Limit: pageSize, Offset: int32((page - 1) * pageSize)})
-}
-
 func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !validProductID(id) {
@@ -196,7 +150,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	p, err := s.catalog.GetProduct(ctx, &catalogv1.GetProductRequest{Id: id})
 	switch status.Code(err) {
 	case codes.OK:
-		s.render(w, r, http.StatusOK, "detail", page{Title: p.GetName(), Data: p, Recommended: <-recommended})
+		var crumbs []crumb
+		if c := p.GetCategory(); c != "" {
+			crumbs = append(crumbs, crumb{c, categoryURL(c)})
+		}
+		s.render(w, r, http.StatusOK, "detail", page{Title: p.GetName(), Data: p, Recommended: <-recommended,
+			Crumbs: append(crumbs, crumb{Name: p.GetName()})})
 	case codes.NotFound, codes.InvalidArgument:
 		s.productNotFound(w, r)
 	default:
@@ -278,6 +237,9 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 			p.Next = safeNext(r.URL.RequestURI())
 		}
 	}
+	if p.Crumbs == nil && name != "message" {
+		p.Crumbs = []crumb{{Name: p.Title}}
+	}
 	p.LoginURL, p.SignUpURL = authURL("/login", p.Next), authURL("/signup", p.Next)
 
 	var b bytes.Buffer
@@ -317,14 +279,6 @@ func parsePage(v string) int {
 }
 
 func pageCount(total int32, size int) int { return max(1, (int(total)+size-1)/size) }
-
-func listURL(query string, page int) string {
-	v := url.Values{"page": {strconv.Itoa(page)}}
-	if query != "" {
-		v.Set("q", query)
-	}
-	return "/products?" + v.Encode()
-}
 
 // won은 12000을 "12,000원"으로 바꾼다.
 func won(n int64) string {

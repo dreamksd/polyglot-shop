@@ -2,7 +2,7 @@
 {{range .}}<li data-product-id="{{.Id}}">
 <a href="/products/{{.Id}}">
 <span class="stand">{{if .ImagePath}}<img src="{{.ImagePath}}" alt="" width="240" height="240">{{end}}</span>
-<span class="tag"><span class="name">{{.Name}}</span><span class="price">{{won .PriceKrw}}</span></span>
+<span class="tag">{{with .Brand}}<span class="maker">{{.}}</span>{{end}}<span class="name">{{.Name}}</span><span class="price">{{won .PriceKrw}}</span></span>
 </a>
 </li>
 {{end}}</ul>{{end}}

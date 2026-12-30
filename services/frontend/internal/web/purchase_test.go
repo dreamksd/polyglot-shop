@@ -152,7 +152,6 @@ func TestDetailHasAddForm(t *testing.T) {
 	r := start(t, false, fakecatalog.Products()).get("/products/mug-white")
 	wantBody(t, r, `method="post" action="/cart/items"`, `name="product_id" value="mug-white"`, `name="quantity" value="1"`,
 		`min="1"`, `max="99"`, `aria-label="화이트 머그컵 수량"`, `aria-label="화이트 머그컵 장바구니에 담기"`, ">장바구니에 담기<", `href="/cart"`)
-	wantNoBody(t, r, "주문 내역")
 }
 
 func TestGuestCart(t *testing.T) {

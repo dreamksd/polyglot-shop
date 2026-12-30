@@ -1,9 +1,28 @@
 {{define "content"}}
 {{- with .Data}}
-<div class="heading">
-<h1>{{$.Title}}</h1>
-{{if .Total}}<p>{{.Total}}개</p>{{end}}
-</div>
+<h1 class="found">{{if .Subject}}<b>‘{{.Subject}}’</b> {{end}}{{.Kind}} <b>{{.Total}}</b>개</h1>
+<div class="browse">
+<nav class="filters" aria-label="상품 조건">
+<a class="all" href="{{.All.URL}}"{{if .All.On}} aria-current="true"{{end}}>{{.All.Name}}</a>
+{{if .Categories}}<details open>
+<summary>카테고리</summary>
+{{template "choices" .Categories}}
+</details>{{end}}
+{{if .Brands}}<details open>
+<summary>브랜드</summary>
+{{template "choices" .Brands}}
+</details>{{end}}
+<section class="prices" aria-labelledby="prices">
+<h2 id="prices">가격</h2>
+<ul>
+{{range .Prices}}<li><a href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{end}}</ul>
+</section>
+</nav>
+<div class="results">
+<nav class="sorts" aria-label="정렬">
+{{range .Sorts}}<a href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Name}}</a>
+{{end}}</nav>
 {{if .Products}}
 {{template "shelves" .Products}}
 {{if gt .Pages 1}}<nav class="pages" aria-label="쪽 이동">
@@ -14,9 +33,20 @@
 {{else}}
 <div class="message">
 <p class="lead">찾는 상품이 없습니다.</p>
-{{if $.Query}}<p>더 짧은 낱말로 검색하거나 전체 상품에서 둘러보세요.</p>
+{{if .Applied}}<p>조건을 풀면 더 많은 상품을 볼 수 있습니다.</p>
+<ul class="release">
+{{range .Applied}}<li><a href="{{.URL}}">{{.Name}} 조건 풀기</a></li>
+{{end}}</ul>
+<p><a class="button" href="{{.All.URL}}">조건 모두 풀기</a></p>
+{{else if $.Query}}<p>더 짧은 낱말로 검색하거나 전체 상품에서 둘러보세요.</p>
 <p><a class="button" href="/products">전체 상품 보기</a></p>{{end}}
 </div>
 {{end}}
+</div>
+</div>
 {{end}}
 {{- end}}
+
+{{define "choices"}}<ul>
+{{range .}}<li><a href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Name}} <span class="count">{{.Count}}</span></a></li>
+{{end}}</ul>{{end}}

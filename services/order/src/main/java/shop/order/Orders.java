@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
 import shop.cart.v1.Item;
 import shop.order.v1.CreateOrderRequest;
 import shop.order.v1.GetOrderRequest;
+import shop.order.v1.ListBestSellersRequest;
+import shop.order.v1.ListBestSellersResponse;
 import shop.order.v1.ListOrdersRequest;
 import shop.order.v1.ListOrdersResponse;
 import shop.order.v1.Order;
@@ -94,8 +96,7 @@ final class Orders extends OrderServiceGrpc.OrderServiceImplBase {
     public void listOrders(ListOrdersRequest request, StreamObserver<ListOrdersResponse> observer) {
         reply(observer, () -> {
             var userId = uuid(request.getUserId(), "사용자 ID");
-            int limit = request.getLimit() == 0 ? DEFAULT_LIMIT : request.getLimit();
-            if (limit < 0 || limit > MAX_LIMIT) throw error(Status.INVALID_ARGUMENT, "한 번에 볼 수 있는 주문 수를 벗어났습니다");
+            int limit = limit(request.getLimit());
             if (request.getOffset() < 0) throw error(Status.INVALID_ARGUMENT, "시작 위치가 올바르지 않습니다");
             // 전체 수와 목록이 어긋나지 않게 한 문장으로 읽는다. 목록이 비어도 전체 수가 담긴 한 줄은 나온다.
             return db.query(until(READ_TIMEOUT_MS), "SELECT orders", """
@@ -109,6 +110,18 @@ final class Orders extends OrderServiceGrpc.OrderServiceImplBase {
                     LEFT JOIN order_items i ON i.order_id = o.id
                     ORDER BY o.created_at DESC, o.id DESC, i.position""", Orders::readPage, userId, limit, request.getOffset(), userId);
         });
+    }
+
+    @Override
+    public void listBestSellers(ListBestSellersRequest request, StreamObserver<ListBestSellersResponse> observer) {
+        reply(observer, () -> db.query(until(READ_TIMEOUT_MS), "SELECT order_items", """
+                SELECT i.product_id FROM orders o JOIN order_items i ON i.order_id = o.id
+                WHERE o.created_at >= now() - interval '30 days'
+                GROUP BY i.product_id ORDER BY sum(i.quantity) DESC, i.product_id COLLATE "C" LIMIT ?""", rows -> {
+                    var found = ListBestSellersResponse.newBuilder();
+                    while (rows.next()) found.addProductIds(rows.getString(1));
+                    return found.build();
+                }, limit(request.getLimit())));
     }
 
     private record Quote(List<OrderItem> items, long total) {}
@@ -273,6 +286,11 @@ final class Orders extends OrderServiceGrpc.OrderServiceImplBase {
     private static Deadline callerLimit(Deadline deadline) {
         var caller = Context.current().getDeadline();
         return caller == null ? deadline : deadline.minimum(caller);
+    }
+
+    private static int limit(int requested) {
+        if (requested < 0 || requested > MAX_LIMIT) throw error(Status.INVALID_ARGUMENT, "한 번에 볼 수 있는 개수를 벗어났습니다");
+        return requested == 0 ? DEFAULT_LIMIT : requested;
     }
 
     private static UUID uuid(String value, String what) {

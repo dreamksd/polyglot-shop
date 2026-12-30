@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import shop.order.v1.CreateOrderRequest;
 import shop.order.v1.GetOrderRequest;
+import shop.order.v1.ListBestSellersRequest;
 import shop.order.v1.ListOrdersRequest;
 import shop.order.v1.ListOrdersResponse;
 import shop.order.v1.Order;
@@ -135,6 +136,10 @@ final class Shop implements AutoCloseable {
 
     ListOrdersResponse list(String user, int limit, int offset) {
         return stub(10_000).listOrders(ListOrdersRequest.newBuilder().setUserId(user).setLimit(limit).setOffset(offset).build());
+    }
+
+    List<String> bestSellers(int limit) {
+        return stub(10_000).listBestSellers(ListBestSellersRequest.newBuilder().setLimit(limit).build()).getProductIdsList();
     }
 
     ServingStatus health(String service) {

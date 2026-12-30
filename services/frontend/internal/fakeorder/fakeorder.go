@@ -3,9 +3,11 @@
 package fakeorder
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -36,6 +38,7 @@ type Server struct {
 	err    error
 	calls  int
 	last   *orderv1.CreateOrderRequest
+	best   []*orderv1.ListBestSellersRequest
 }
 
 func New(cart cartv1.CartServiceClient, catalog catalogv1.ProductCatalogServiceClient) *Server {
@@ -48,7 +51,7 @@ func (s *Server) SetDelay(d time.Duration) { s.mu.Lock(); s.delay = d; s.mu.Unlo
 // SetError는 이후 모든 요청을 err로 실패시킨다.
 func (s *Server) SetError(err error) { s.mu.Lock(); s.err = err; s.mu.Unlock() }
 
-// Calls는 지금까지 받은 요청 수다.
+// Calls는 지금까지 받은 요청 수다. 많이 팔린 상품 조회는 따로 센다.
 func (s *Server) Calls() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls }
 
 // Last는 마지막으로 받은 주문 생성 요청이다.
@@ -57,9 +60,22 @@ func (s *Server) Last() *orderv1.CreateOrderRequest { s.mu.Lock(); defer s.mu.Un
 // Count는 저장한 주문 수다.
 func (s *Server) Count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.orders) }
 
+// BestSellerRequests는 지금까지 받은 많이 팔린 상품 조회다.
+func (s *Server) BestSellerRequests() []*orderv1.ListBestSellersRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.best)
+}
+
 func (s *Server) enter(ctx context.Context) error {
 	s.mu.Lock()
 	s.calls++
+	s.mu.Unlock()
+	return s.wait(ctx)
+}
+
+func (s *Server) wait(ctx context.Context) error {
+	s.mu.Lock()
 	delay, err := s.delay, s.err
 	s.mu.Unlock()
 	select {
@@ -157,4 +173,36 @@ func (s *Server) ListOrders(ctx context.Context, r *orderv1.ListOrdersRequest) (
 	from := min(int(r.Offset), len(mine))
 	to := min(from+limit, len(mine))
 	return &orderv1.ListOrdersResponse{Orders: mine[from:to], Total: int32(len(mine))}, nil
+}
+
+func (s *Server) ListBestSellers(ctx context.Context, r *orderv1.ListBestSellersRequest) (*orderv1.ListBestSellersResponse, error) {
+	s.mu.Lock()
+	s.best = append(s.best, r)
+	s.mu.Unlock()
+	if err := s.wait(ctx); err != nil {
+		return nil, err
+	}
+	if r.Limit < 0 || r.Limit > 100 {
+		return nil, status.Error(codes.InvalidArgument, "invalid argument")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since := time.Now().AddDate(0, 0, -30).Unix()
+	sold := map[string]int32{}
+	for _, o := range s.orders {
+		if o.CreatedAtUnix < since {
+			continue
+		}
+		for _, i := range o.Items {
+			sold[i.ProductId] += i.Quantity
+		}
+	}
+	ids := slices.SortedFunc(maps.Keys(sold), func(a, b string) int {
+		return cmp.Or(cmp.Compare(sold[b], sold[a]), cmp.Compare(a, b))
+	})
+	limit := int(r.Limit)
+	if limit == 0 {
+		limit = 20
+	}
+	return &orderv1.ListBestSellersResponse{ProductIds: ids[:min(limit, len(ids))]}, nil
 }

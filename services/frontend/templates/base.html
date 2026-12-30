@@ -9,22 +9,43 @@
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
-<header class="top">
-<a class="brand" href="/products"><img src="/static/icon.svg" alt="" width="32" height="32">폴리글랏 상점</a>
+<header>
+<div class="top wrap">
+<a class="brand" href="/products"><img src="/static/icon.svg" alt="" width="34" height="34">폴리글랏 상점</a>
 <form class="search" action="/products" role="search">
 <input type="search" name="q" value="{{.Query}}" maxlength="100" placeholder="머그컵, 조명, 노트" aria-label="상품 검색">
-<button>검색</button>
+<button aria-label="검색"><img src="/static/icons/search.svg" alt="" width="28" height="28"></button>
 </form>
-<nav class="account" aria-label="내 메뉴">
-{{if .Account.Email}}<span class="who" title="{{.Account.Email}}">{{.Account.Email}}</span>
-{{end}}<a href="/cart">장바구니</a>
-{{if .Account.Email}}<a href="/orders">주문 내역</a>
-<form method="post" action="/logout"><button>로그아웃</button></form>
-{{else if .Account.Known}}<a href="{{.LoginURL}}">로그인</a>
-<a href="{{.SignUpURL}}">회원가입</a>
+<nav class="mine" aria-label="내 메뉴">
+{{if .Account.Email}}<details>
+<summary><img src="/static/icons/user.svg" alt="" width="40" height="40"><span>내 정보</span></summary>
+<p>로그인한 계정<br><span class="who">{{.Account.Email}}</span></p>
+</details>
+{{else if .Account.Known}}<a href="{{.LoginURL}}"><img src="/static/icons/user.svg" alt="" width="40" height="40"><span>로그인</span></a>
+{{end}}<a href="/cart"><img src="/static/icons/cart.svg" alt="" width="40" height="40"><span>장바구니</span></a>
+<a href="/orders"><img src="/static/icons/orders.svg" alt="" width="40" height="40"><span>주문 내역</span></a>
+</nav>
+</div>
+<div class="bar">
+<div class="wrap">
+<nav class="menu" aria-label="상품 분류">
+{{range menu .Menu}}<a href="{{.URL}}"{{if .On}} aria-current="page"{{end}}>{{.Name}}</a>
 {{end}}</nav>
+<div class="account">
+{{if .Account.Email}}<form method="post" action="/logout"><button>로그아웃</button></form>
+{{else if .Account.Known}}<a class="login" href="{{.LoginURL}}">로그인</a>
+<a href="{{.SignUpURL}}">회원가입</a>
+{{end}}</div>
+</div>
+</div>
 </header>
-<main id="main">
+<main id="main" class="wrap">
+{{if .Crumbs}}<nav class="crumbs" aria-label="이동 경로">
+<ol>
+<li><a href="/products"><img src="/static/icons/home.svg" alt="" width="14" height="14">홈</a></li>
+{{range .Crumbs}}<li>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}<span aria-current="page">{{.Name}}</span>{{end}}</li>
+{{end}}</ol>
+</nav>{{end}}
 {{block "content" .}}{{end}}
 </main>
 </body>

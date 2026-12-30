@@ -40,7 +40,8 @@ class OutageTest {
         Stream.<Runnable>of(
                 () -> fails(Code.UNAVAILABLE, () -> shop.order(user, id(), 12_000)),
                 () -> fails(Code.UNAVAILABLE, () -> shop.get(user, order.getId())),
-                () -> fails(Code.UNAVAILABLE, () -> shop.list(user, 0, 0)))
+                () -> fails(Code.UNAVAILABLE, () -> shop.list(user, 0, 0)),
+                () -> fails(Code.UNAVAILABLE, () -> shop.bestSellers(0)))
                 .map(call -> CompletableFuture.runAsync(() -> within(5000, call)))
                 .toList().forEach(CompletableFuture::join);
 

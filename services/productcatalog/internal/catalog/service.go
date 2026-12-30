@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,10 +20,10 @@ import (
 )
 
 const (
-	defaultLimit  = 20
-	maxLimit      = 100
-	maxQueryChars = 100
-	maxBatchIDs   = 100
+	defaultLimit = 20
+	maxLimit     = 100
+	maxTextChars = 100
+	maxIDs       = 100
 	// frontend의 제한 시간 2초보다 먼저 끝나야 원인을 구분할 수 있다.
 	dbTimeout = 1500 * time.Millisecond
 )
@@ -44,20 +45,28 @@ func (s *Service) ListProducts(ctx context.Context, r *catalogv1.ListProductsReq
 		return nil, status.Error(codes.InvalidArgument, "limit은 0에서 100 사이여야 합니다")
 	case r.GetOffset() < 0:
 		return nil, status.Error(codes.InvalidArgument, "offset은 0 이상이어야 합니다")
-	case utf8.RuneCountInString(r.GetQuery()) > maxQueryChars:
-		return nil, status.Error(codes.InvalidArgument, "검색어는 100자 이하여야 합니다")
-	case hasNUL(r.GetQuery()):
-		return nil, status.Error(codes.InvalidArgument, "검색어에 쓸 수 없는 문자가 있습니다")
+	case tooLong(r.GetQuery()) || tooLong(r.GetCategory()) || tooLong(r.GetBrand()):
+		return nil, status.Error(codes.InvalidArgument, "검색어, 카테고리, 브랜드는 100자 이하여야 합니다")
+	case hasNUL(r.GetQuery()) || hasNUL(r.GetCategory()) || hasNUL(r.GetBrand()):
+		return nil, status.Error(codes.InvalidArgument, "검색어, 카테고리, 브랜드에 쓸 수 없는 문자가 있습니다")
+	case r.GetMinPriceKrw() < 0 || r.GetMaxPriceKrw() < 0:
+		return nil, status.Error(codes.InvalidArgument, "가격은 0 이상이어야 합니다")
+	case orderBy[r.GetSort()] == "":
+		return nil, status.Error(codes.InvalidArgument, "정렬 방법이 올바르지 않습니다")
+	case len(r.GetPopularIds()) > maxIDs:
+		return nil, status.Error(codes.InvalidArgument, "인기 상품 id는 100개까지 보낼 수 있습니다")
+	case slices.ContainsFunc(r.GetPopularIds(), hasNUL):
+		return nil, status.Error(codes.InvalidArgument, "상품 id가 올바르지 않습니다")
 	case limit == 0:
 		limit = defaultLimit
 	}
 	qctx, cancel := context.WithTimeout(ctx, dbTimeout)
 	defer cancel()
-	products, total, err := s.store.list(qctx, r.GetQuery(), limit, r.GetOffset())
+	res, err := s.store.list(qctx, r, limit)
 	if err != nil {
 		return nil, s.dbError(ctx, err)
 	}
-	return &catalogv1.ListProductsResponse{Products: products, Total: total}, nil
+	return res, nil
 }
 
 func (s *Service) GetProduct(ctx context.Context, r *catalogv1.GetProductRequest) (*catalogv1.Product, error) {
@@ -78,13 +87,11 @@ func (s *Service) GetProduct(ctx context.Context, r *catalogv1.GetProductRequest
 
 func (s *Service) BatchGetProducts(ctx context.Context, r *catalogv1.BatchGetProductsRequest) (*catalogv1.BatchGetProductsResponse, error) {
 	ids := r.GetIds()
-	if len(ids) > maxBatchIDs {
+	if len(ids) > maxIDs {
 		return nil, status.Error(codes.InvalidArgument, "한 번에 100개까지 조회할 수 있습니다")
 	}
-	for _, id := range ids {
-		if hasNUL(id) {
-			return nil, status.Error(codes.InvalidArgument, "상품 id가 올바르지 않습니다")
-		}
+	if slices.ContainsFunc(ids, hasNUL) {
+		return nil, status.Error(codes.InvalidArgument, "상품 id가 올바르지 않습니다")
 	}
 	if len(ids) == 0 {
 		return &catalogv1.BatchGetProductsResponse{}, nil
@@ -97,6 +104,8 @@ func (s *Service) BatchGetProducts(ctx context.Context, r *catalogv1.BatchGetPro
 	}
 	return &catalogv1.BatchGetProductsResponse{Products: products}, nil
 }
+
+func tooLong(s string) bool { return utf8.RuneCountInString(s) > maxTextChars }
 
 // PostgreSQL의 text에는 NUL 문자를 넣을 수 없다.
 func hasNUL(s string) bool { return strings.ContainsRune(s, 0) }
